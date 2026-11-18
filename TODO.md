@@ -3,21 +3,18 @@
 Tracked work items for the v2.0 release. Durable "how this repo works" knowledge belongs in
 [AGENTS.md](AGENTS.md); this file is for things that still need doing.
 
-## v1.5.0 release (master; `fix/v1.5-jmin-outflow`)
+## v1.5.0 follow-ups
 
-### When the patch deploys
+Released 2026-11-18 (GitHub release `v1.5.0` on `1446243`; PyPI `tcpyPI==1.5.0`). #70, #89 and
+#90 are closed and replied to. Still open:
 
-- **Close #70** ("how to calculate outflow temperature level", OTL = 0 hPa) with a pointer to #90
-  and the v1.5.0 release notes: OTL = 0 was the zero-CAPE sentinel from `cape()`; v1.5 returns
-  missing with `IFL=4` under `cape_env` and missing `TO`/`OTL` under `cape_star` when CAPE* = 0.
-- Done 2026-11-18: PR #91 squash-merged (`997e365`); #70, #89 and #90 closed. Still to do:
-  publish the `v1.5.0` release and post the #70 reply.
-- Port by hand into max-W `cape()` on `modernize_eg` (its first slab and
-  `range(jmin + 1, nlvl)` loop inherit `jmin = 0`). `security-v2` does not touch `pi.py`, so
-  it gets the fix when merged with `modernize_eg`. Separately, add `IFL=4` to
+- Port by hand into max-W `cape()` on `modernize_eg` (branch `port/v1.5-jmin-outflow`; its
+  first slab and `range(jmin + 1, nlvl)` loop inherit `jmin = 0`). `security-v2` does not touch
+  `pi.py`, so it gets the fix when merged with `modernize_eg`. Separately, add `IFL=4` to
   `_IFL_MEANING` in `mcp_server.py`.
 - Re-measure the max-W impact numbers (AMS abstract: "~2% of profiles, up to 8 m/s") against
   the JMIN-fixed baseline.
+- Merge the conda-forge bot PR for 1.5.0 (`conda-forge/tcpypi-feedstock` is still at 1.4).
 
 ## v2.0
 
