@@ -37,3 +37,8 @@ Sample workflow in `run_sample.py` (writes `data/raw_sample_output.nc`, `data/fu
 ## Commit & Pull Request Guidelines
 - Imperative commit summaries; group related changes. Reference issues/PRs; note any data or API changes.
 - Before pushing, run `basic-tests`, the lint tasks, and (when touching `run_sample.py`/data) `xarray-tests`. Do not commit large binaries.
+- **Releases.** Versions come from git tags (hatch-vcs), so publishing a GitHub release *is* the version bump.
+  - `release.yaml` runs from the **tagged commit's** copy of the workflow, so workflow fixes must be merged before you tag.
+  - PyPI upload waits for approval on the `release` environment.
+  - Before approving, check that the build log's `Successfully built tcpypi-X.Y.Z` matches the tag. v1.4.2 shipped to PyPI as `1.4.1`.
+  - `build-and-inspect-python-package` is pinned by commit SHA: v3+ no longer moves its major tags, and v2's Twine 6 rejects the metadata 2.5 that current hatchling writes.
