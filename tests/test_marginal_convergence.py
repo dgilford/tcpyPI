@@ -68,22 +68,23 @@ def test_problematic_1995_profile_converges():
     # through the normal path. Values pinned as a regression guard.
     vmax, pmin, ifl, to, otl = _run(PROFILE_PROBLEMATIC, SST_PROBLEMATIC, MSL_PROBLEMATIC)
     assert ifl == 1
-    np.testing.assert_allclose(vmax, 74.37826294760555, rtol=1e-12)
-    np.testing.assert_allclose(pmin, 936.9133348865204, rtol=1e-12)
-    np.testing.assert_allclose(to, 212.78200681976475, rtol=1e-12)
-    np.testing.assert_allclose(otl, 155.29600137949106, rtol=1e-12)
+    np.testing.assert_allclose(vmax, 73.85846977323372, rtol=1e-12)
+    np.testing.assert_allclose(pmin, 938.2519050797385, rtol=1e-12)
+    np.testing.assert_allclose(to, 212.81593892507374, rtol=1e-12)
+    np.testing.assert_allclose(otl, 155.76519531352, rtol=1e-12)
 
 
 def test_control_1995_profile_converges():
-    # The adjacent-day control profile always converged. max-W CAPE moves its
-    # fixed point by ~0.004 hPa (legacy pins: VMAX=68.98260512, PMIN=943.02523907);
-    # current values pinned as a regression guard.
+    # The adjacent-day control profile always converged. max-W CAPE moved its
+    # fixed point by ~0.004 hPa (legacy pins: VMAX=68.98260512, PMIN=943.02523907)
+    # and the v1.5 JMIN fix by a further ~1.2 hPa; current values pinned as a
+    # regression guard.
     vmax, pmin, ifl, to, otl = _run(PROFILE_CONTROL, SST_CONTROL, MSL_CONTROL)
     assert ifl == 1
-    np.testing.assert_allclose(vmax, 68.98207820269134, rtol=1e-12)
-    np.testing.assert_allclose(pmin, 943.0291251377307, rtol=1e-12)
-    np.testing.assert_allclose(to, 214.1513826661174, rtol=1e-12)
-    np.testing.assert_allclose(otl, 159.8278039307987, rtol=1e-12)
+    np.testing.assert_allclose(vmax, 68.62596947290982, rtol=1e-12)
+    np.testing.assert_allclose(pmin, 944.2189769778022, rtol=1e-12)
+    np.testing.assert_allclose(to, 214.2073045594327, rtol=1e-12)
+    np.testing.assert_allclose(otl, 160.33415935741337, rtol=1e-12)
 
 
 # fmt: off
@@ -119,10 +120,10 @@ def test_francine_issue77_profile_converges():
     # period-2 cycle (950.653 <-> 951.279 hPa) and returned IFL=2.
     vmax, pmin, ifl, to, otl = _run(PROFILE_FRANCINE, SST_FRANCINE, MSL_FRANCINE)
     assert ifl == 1
-    np.testing.assert_allclose(vmax, 83.8498407491696, rtol=1e-12)
-    np.testing.assert_allclose(pmin, 920.8856926042054, rtol=1e-12)
-    np.testing.assert_allclose(to, 206.09980227350385, rtol=1e-12)
-    np.testing.assert_allclose(otl, 115.99623060103113, rtol=1e-12)
+    np.testing.assert_allclose(vmax, 83.36259390473168, rtol=1e-12)
+    np.testing.assert_allclose(pmin, 922.333085143076, rtol=1e-12)
+    np.testing.assert_allclose(to, 206.16036013306234, rtol=1e-12)
+    np.testing.assert_allclose(otl, 116.42552411006615, rtol=1e-12)
 
 
 def test_fuzz_marginal_profiles():

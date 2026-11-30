@@ -238,18 +238,29 @@ def cape(TP, RP, PP, T, R, P, ascent_flag=0, ptop=50, miss_handle=1):
     CAPED = 0
     TOB = T[0]
     IFLAG = 1
-    # Values to help loop
-    jmin = int(1e6)
+
+    #
+    #   ***  Find JMIN, the lowest level at or above the parcel   ***
+    #
+    jmin = nlvl
+    for j in range(nlvl):
+        if P[j] <= PP:
+            jmin = j
+            break
+    # CHECK: Is any level at or above the parcel? If not, return zero CAPE with no LNB
+    if jmin == nlvl:
+        CAPED = 0
+        TOB = np.nan
+        LNB = np.nan
+        IFLAG = 4
+        return (CAPED, TOB, LNB, IFLAG)
 
     #
     #   ***  Begin updraft loop   ***
     #
 
-    # loop over each level in the profile
-    for j in range(nlvl):
-        # jmin is the index of the lowest pressure level evaluated in the loop
-        jmin = int(min(jmin, j))
-
+    # loop over each level at or above the parcel level
+    for j in range(jmin, nlvl):
         #
         #   *** Calculate Parcel quantities BELOW lifted condensation level   ***
         #
@@ -340,12 +351,12 @@ def cape(TP, RP, PP, T, R, P, ascent_flag=0, ptop=50, miss_handle=1):
             BESTP = P[j]
             BESTT = T[j]
 
-    # CHECK: Is any positive work available? If not, return zero CAPE
-    # (mirrors the historical INB==0 return: LNB=0, TOB=T[0])
+    # CHECK: Is any positive work available? If not, return zero CAPE with no LNB
     if BESTW <= 0.0:
         CAPED = 0
-        TOB = T[0]
-        LNB = 0
+        TOB = np.nan
+        LNB = np.nan
+        IFLAG = 4
         return (CAPED, TOB, LNB, IFLAG)
 
     CAPED = BESTW
@@ -567,8 +578,8 @@ def _pi_numba(
     result = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
     CAPEA = result[0]
     IFLAG = result[3]
-    # if the CAPE function tripped a flag, set the output IFL to it
-    if IFLAG != 1:
+    # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
+    if (IFLAG != 1) and (IFLAG != 4):
         IFL = int(IFLAG)
 
     #
@@ -583,6 +594,9 @@ def _pi_numba(
 
     TO_ENV = np.nan
     OTL_ENV = np.nan
+    # does the environmental (ENV) or saturated (STAR) parcel lack an LNB?
+    ENV_NO_LNB = False
+    STAR_NO_LNB = False
 
     # loop until convergence or bail out
     while np.abs(PNEW - PMOLD) > 0.5:
@@ -594,8 +608,9 @@ def _pi_numba(
         # find the mixing ratio with the average of the lowest level pressure and MSL
         RP = constants.EPS * R[NK] * MSL / (PP * (constants.EPS + R[NK]) - R[NK] * MSL)
         CAPEM, TOB_ENV, LNB_ENV, IFLAG = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
-        # if the CAPE function tripped a different flag, set the output IFL to it
-        if IFLAG != 1:
+        ENV_NO_LNB = IFLAG == 4
+        # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
+        if (IFLAG != 1) and (IFLAG != 4):
             IFL = int(IFLAG)
         TO_ENV = TOB_ENV
         OTL_ENV = LNB_ENV
@@ -609,18 +624,25 @@ def _pi_numba(
         RP = utilities.rv(ES0, PP)
         result = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
         CAPEMS, TOMS, LNBS, IFLAG = result
-        # if the CAPE function tripped a flag, set the output IFL to it
-        if IFLAG != 1:
+        STAR_NO_LNB = IFLAG == 4
+        # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
+        if (IFLAG != 1) and (IFLAG != 4):
             IFL = int(IFLAG)
         # Store the outflow temperature and level of neutral bouyancy at the outflow level (OTL)
         TO = TOMS
         OTL = LNBS
+        NO_LNB = STAR_NO_LNB
         # Optionally use CAPEenv (final-iteration) outflow definition.
         if outflow_source_flag == 1:
             TO = TO_ENV
             OTL = OTL_ENV
+            NO_LNB = ENV_NO_LNB
         # Calculate the proxy for TC efficiency (BE02, EQN. 1-3)
-        RAT = SSTK / TO
+        if NO_LNB:
+            # no LNB: use the parcel-level temperature to keep RAT finite
+            RAT = SSTK / T[NK]
+        else:
+            RAT = SSTK / TO
         # If dissipative heating is "off", TC efficiency proxy is set to 1.0 (BE02, pg. 3)
         if diss_flag == 0:
             RAT = 1.0
@@ -675,6 +697,18 @@ def _pi_numba(
     # of 10-m winds from gradient wind speeds (Emanuel 2000, Powell 1980)
     FAC = max(0.0, (CAPEMS - CAPEM))
     VMAX = V_reduc * np.sqrt(CKCD * RAT * FAC)
+
+    #
+    #   ***  cape_env outflow undefined (no LNB): return missing PI with IFL=4   ***
+    #   (unless VMAX/PMIN do not depend on TO: diss_flag=0 or CAPE*=0)
+    #
+    if (outflow_source_flag == 1) and ENV_NO_LNB:
+        if (diss_flag != 0) and (CAPEMS != 0):
+            VMAX = np.nan
+            PMIN = np.nan
+            # do not mask an earlier failure flag
+            if IFL == 1:
+                IFL = 4
 
     # Return the calculated outputs to the above program level
     return (VMAX, PMIN, IFL, TO, OTL)
@@ -870,11 +904,11 @@ def pi(
         >>> R = level_data[:, 2]
         >>> VMAX, PMIN, IFL, TO, OTL = pi(SSTC, MSL, P, TC, R)
         >>> print(f"VMAX: {VMAX}\nPMIN: {PMIN}\nIFL: {IFL}\nTO: {TO}\nOTL: {OTL}")
-        VMAX: 82.4845...
-        PMIN: 900.2039...
+        VMAX: 82.1713...
+        PMIN: 902.6358...
         IFL: 1
-        TO: 197.1666...
-        OTL: 84.9169...
+        TO: 197.1080...
+        OTL: 85.2099...
 
     Exceptional cases:
         - SST is missing, e.g. over land
@@ -893,7 +927,7 @@ def pi(
 
         - Mixing ratios contain a nan
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
-            (82.4845..., 900.2039..., 1, 197.1666..., 84.9169...)
+            (82.1713..., 902.6358..., 1, 197.1080..., 85.2099...)
     """
     outflow_source_flag = _outflow_source_flag(outflow_source)
 
