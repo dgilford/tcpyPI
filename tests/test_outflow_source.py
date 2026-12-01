@@ -145,16 +145,18 @@ def test_cape_env_without_env_lnb_keeps_pi_when_outflow_not_used():
     assert ifl == 1
     assert vmax == 0.0
     assert pmin == pytest.approx(MSL)
-    assert np.isnan(t0) and np.isnan(otl)
 
 
 def test_cape_env_parcel_buoyant_only_at_its_own_level():
-    # buoyant at its own level and at no level above it: zero CAPE and no LNB
+    # The level of neutral buoyancy is about 1 hPa above the parcel, so the outflow
+    # temperature is the surface air temperature to within 0.1 K (GitHub issue #90)
     SSTC, MSL, P, TC, R = _shallow_env_lnb_profile()
 
     vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_env")
-    assert ifl == 4
-    assert np.isnan(vmax) and np.isnan(pmin) and np.isnan(t0) and np.isnan(otl)
+    assert ifl == 1
+    assert np.all(np.isfinite([vmax, pmin]))
+    assert 998.0 < otl < 1000.0
+    assert abs(t0 - (TC[0] + 273.15)) < 0.1
 
     # the default CAPE* outflow is in the upper troposphere
     vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_star")

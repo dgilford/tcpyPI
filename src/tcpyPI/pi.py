@@ -55,6 +55,9 @@ Revision History:
       at its own pressure PP (pcmin.m: zero buoyancy at PP), so CAPE no longer jumps when PP
       crosses a sounding level. The environment at PP is interpolated linearly in pressure
       from the level below the parcel, which therefore now enters CAPE.
+    - cape(): JMIN counts as a buoyant level, and a parcel buoyant at PP but at no level above
+      it has its level of neutral buoyancy between PP and JMIN. pcmin.m gives these parcels
+      zero CAPE (IFLAG=4).
 """
 # doctest: +ELLIPSIS
 
@@ -132,8 +135,8 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
             - ``0``: improper sounding/parcel
             - ``2``: did not converge
             - ``3``: missing values in input profile
-            - ``4``: no level of neutral buoyancy (no level strictly above
-              JMIN, the lowest level at or above the parcel, is buoyant).
+            - ``4``: no level of neutral buoyancy (the parcel is buoyant
+              neither at its own pressure nor at any level above it).
               CAPED=0, and TOB and LNB are missing.
     """
     #
@@ -302,8 +305,11 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         DP=P[jmin-1]-P[jmin]
         A=(PP-P[jmin])/DP
         TV_PP=TV_J+A*(utilities.Trho(T[jmin-1],R[jmin-1],R[jmin-1])-TV_J)
+        T_BELOW=T[jmin-1]
     else:
+        DP=1.0
         TV_PP=TV_J
+        T_BELOW=T[jmin]
     TVRDIF_PP=utilities.Trho(TP,RP,RP)-TV_PP
 
     #
@@ -315,13 +321,24 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #
     #   ***  Find maximum level of positive buoyancy, INB    ***
     #
-    INB=jmin
-    for j in range(nlvl-1, jmin, -1):
+    # NOTE: JMIN itself is included, unlike pcmin.m
+    INB=jmin-1
+    for j in range(nlvl-1, jmin-1, -1):
         if (TVRDIF[j] > 0):
             INB=max([INB,j])
 
-    # CHECK: Is any level above JMIN buoyant? If not, return zero CAPE (IFLAG=4)
-    if (INB==jmin):
+    # CHECK: Is any level at or above JMIN buoyant?
+    if (INB < jmin):
+        # If not, but the parcel is buoyant at PP, the LNB is the zero crossing between PP and JMIN
+        if (TVRDIF_PP > 0):
+            PINB=(P[jmin]*TVRDIF_PP-PP*TVRDIF[jmin])/(TVRDIF_PP-TVRDIF[jmin])
+            CAPED=constants.RD*TVRDIF_PP*(PP-PINB)/(PP+PINB)
+            CAPED=max([CAPED,0.0])
+            TOB=T[jmin]+(PINB-P[jmin])/DP*(T_BELOW-T[jmin])
+            LNB=PINB
+            IFLAG=1
+            return(CAPED,TOB,LNB,IFLAG)
+        # Otherwise, return zero CAPE (IFLAG=4)
         CAPED=0
         TOB=np.nan
         LNB=np.nan

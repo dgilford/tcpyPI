@@ -101,10 +101,10 @@ def _saturated_parcel_column():
     return SSTC, P, utilities.T_Ctok(level_data[:, 1]), level_data[:, 2] * 0.001
 
 
-def test_zero_cape_unless_buoyant_strictly_above_jmin():
-    # pcmin.m (2017) returns zero CAPE when no level strictly above JMIN is
-    # buoyant, even if the parcel is buoyant at JMIN itself. tcpyPI v1.x keeps
-    # this for parity; it makes CAPE discontinuous as PP crosses a level.
+def test_parcel_buoyant_only_at_jmin_keeps_first_layer_cape():
+    # A parcel that is buoyant only at JMIN keeps the work of its first layer, and
+    # its LNB is the zero crossing above JMIN. pcmin.m (2017) returns zero CAPE
+    # here, which makes CAPE jump as PP crosses a level.
     SSTC, P, T, R = _saturated_parcel_column()
     TP = utilities.T_Ctok(SSTC)
     ES0 = utilities.es_cc(SSTC)
@@ -112,11 +112,16 @@ def test_zero_cape_unless_buoyant_strictly_above_jmin():
     def cape_star(PP):
         return cape(TP, utilities.rv(ES0, PP), PP, T, R, P)
 
-    assert cape_star(1000.0)[0] > 0  # JMIN = 0: buoyant layer above P[0]
+    at_level = cape_star(1000.0)  # JMIN = 0: buoyant layer above P[0]
+    assert at_level[0] > 0
     assert cape_star(990.0)[0] > 0
     CAPED, TOB, LNB, IFLAG = cape_star(999.9)  # JMIN = 1, buoyant only at JMIN
-    assert CAPED == 0 and IFLAG == 4
-    assert np.isnan(TOB) and np.isnan(LNB)
+    assert IFLAG == 1
+    assert P[2] < LNB < P[1]
+    assert T[2] < TOB < T[1]
+    # 0.1 hPa above the level, CAPE and the LNB have barely moved
+    np.testing.assert_allclose(CAPED, at_level[0], rtol=2e-2)
+    np.testing.assert_allclose(LNB, at_level[2], atol=1.5)
 
 
 def test_no_level_above_parcel_returns_zero_cape():
