@@ -31,17 +31,11 @@ Download = "https://github.com/dgilford/tcpyPI"
 source = "vcs" 
 
 [tool.hatch.build.targets.sdist]
-exclude = [
-  "/.github",
-  "/data",
-  "/dist",
-  "/figures",
-  "/matlab_scripts",
-  "/notebooks",
-  "/tests",
-  "/pyPI_Users_Guide_v1.3.pdf",
-  "/run_sample.py",
-] 
+only-include = [
+  "src",
+  "README.md",
+  "LICENSE",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tcpyPI"] 
