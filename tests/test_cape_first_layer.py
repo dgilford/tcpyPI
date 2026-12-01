@@ -86,7 +86,8 @@ def test_saturated_cape_is_continuous_across_levels(sounding, level):
         (_saturated_parcel, 950.0, (8676.759300267287, 196.6021399326175, 87.73930033691235)),
         (_saturated_parcel, 925.0, (9933.534865980271, 197.2517394055032, 84.4913029724838)),
         (_boundary_layer_parcel, 1000.0, (73.57866254870211, 277.4149384050494, 587.7489734174907)),
-        (_boundary_layer_parcel, 975.0, (267.3312390121209, 227.32595844235985, 213.2331601764995)),
+        # two buoyant layers: the lower one has more work (v1.5.0: 267.33 J/kg, LNB at 213 hPa)
+        (_boundary_layer_parcel, 975.0, (308.71702998092223, 269.6223554304841, 480.90444288105147)),
         (_boundary_layer_parcel, 950.0, (1203.7464283044642, 202.13004811749212, 131.1876503671629)),
         (_boundary_layer_parcel, 925.0, (2269.452206062458, 198.27873072135756, 117.20304467232327)),
     ],
