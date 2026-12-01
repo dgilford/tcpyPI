@@ -3,7 +3,6 @@ name: release-pipeline
 on:
   push:
     branches:
-      - master
       - main
   release:
     types:
