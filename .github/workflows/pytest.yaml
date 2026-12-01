@@ -1,12 +1,9 @@
 name: Run tests
 
-# Triggers cover both `master` and `main` so CI keeps working through the
-# default-branch rename (master -> main); drop `master` after the rename.
 on:
   push:
     branches:
       - main
-      - master
   pull_request:
 
 jobs:
