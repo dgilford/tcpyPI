@@ -1,8 +1,10 @@
 """Regression tests for the JMIN definition in ``cape()`` (GitHub issue #89).
 
 JMIN must be the lowest profile level at or above the parcel level (Luke Davis
-1/7/2017 fix, pcmin.m since 7/26/2017). Profile levels beneath the parcel
-(P > PP) must not influence CAPE, the LNB, or the outflow temperature.
+1/7/2017 fix, pcmin.m since 7/26/2017). The level just below the parcel sets
+the environment at the parcel pressure (interpolated linearly in pressure up
+to JMIN). Profile levels beneath that one must not influence CAPE, the LNB, or
+the outflow temperature.
 """
 
 import numpy as np
@@ -33,17 +35,35 @@ def test_levels_below_parcel_do_not_affect_cape(PP):
 
     full = cape(TP, RP, PP, T, R, P)
 
-    # same sounding with every level beneath the parcel removed
+    # the level just below the parcel and JMIN bracket the parcel; a parcel that
+    # sits exactly on a level needs no level below it
     above = P <= PP
-    trimmed = cape(TP, RP, PP, T[above], R[above], P[above])
+    jmin = int(np.argmax(above))
+    keep = np.arange(P.size) >= (jmin if P[jmin] == PP else jmin - 1)
+
+    # same sounding with every level beneath those removed
+    trimmed = cape(TP, RP, PP, T[keep], R[keep], P[keep])
     np.testing.assert_array_equal(full, trimmed)
 
-    # same sounding with the sub-parcel levels perturbed: result must not change
+    # same sounding with those lower levels perturbed: result must not change
     T_pert, R_pert = T.copy(), R.copy()
-    T_pert[~above] += 5.0
-    R_pert[~above] *= 0.5
+    T_pert[~keep] += 5.0
+    R_pert[~keep] *= 0.5
     perturbed = cape(TP, RP, PP, T_pert, R_pert, P)
     np.testing.assert_array_equal(full, perturbed)
+
+
+@pytest.mark.parametrize("PP", [990.0, 962.5, 930.0, 905.0])
+def test_level_just_below_parcel_sets_environment_at_parcel(PP):
+    # between levels, the environment at the parcel pressure is interpolated
+    # from the level below it, so that level does enter CAPE
+    _, _, P, T, R = _profile_si()
+    TP, RP, PP = _parcel(T, R, PP)
+    below = int(np.argmax(P <= PP)) - 1
+
+    T_pert = T.copy()
+    T_pert[below] += 5.0
+    assert cape(TP, RP, PP, T_pert, R, P)[0] < cape(TP, RP, PP, T, R, P)[0]
 
 
 def test_parcel_at_lowest_level_unchanged():
