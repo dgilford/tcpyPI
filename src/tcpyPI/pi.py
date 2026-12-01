@@ -317,77 +317,73 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #                  ***  and CAPE from reversible ascent ***
     NA=0.0
     PA=0.0
-    
-    #
-    #   ***  Find maximum level of positive buoyancy, INB    ***
-    #
-    # NOTE: JMIN itself is included, unlike pcmin.m
-    INB=jmin-1
-    for j in range(nlvl-1, jmin-1, -1):
-        if (TVRDIF[j] > 0):
-            INB=max([INB,j])
-
-    # CHECK: Is any level at or above JMIN buoyant?
-    if (INB < jmin):
-        # If not, but the parcel is buoyant at PP, the LNB is the zero crossing between PP and JMIN
-        if (TVRDIF_PP > 0):
-            PINB=(P[jmin]*TVRDIF_PP-PP*TVRDIF[jmin])/(TVRDIF_PP-TVRDIF[jmin])
-            CAPED=constants.RD*TVRDIF_PP*(PP-PINB)/(PP+PINB)
-            CAPED=max([CAPED,0.0])
-            TOB=T[jmin]+(PINB-P[jmin])/DP*(T_BELOW-T[jmin])
-            LNB=PINB
-            IFLAG=1
-            return(CAPED,TOB,LNB,IFLAG)
-        # Otherwise, return zero CAPE (IFLAG=4)
-        CAPED=0
-        TOB=np.nan
-        LNB=np.nan
-        IFLAG=4
-        return(CAPED,TOB,LNB,IFLAG)
-    
-    # if check is passed, continue with the CAPE calculation
-    else:
-    
-    #
-    #   ***  Find positive and negative areas and CAPE  ***
-    #                  via E94, EQN. 6.3.6)
-    #
-        for j in range(jmin+1, INB+1, 1):
-            PFAC=constants.RD*(TVRDIF[j]+TVRDIF[j-1])*(P[j-1]-P[j])/(P[j]+P[j-1])
-            PA=PA+max([PFAC,0.0])
-            NA=NA-min([PFAC,0.0])
 
     #
     #   ***   Find area between parcel pressure and first level above it ***
     #
     # NOTE: a trapezoid from the buoyancy at PP; pcmin.m takes zero buoyancy at PP
-        PMA=(PP+P[jmin])
-        PFAC=constants.RD*(TVRDIF_PP+TVRDIF[jmin])*(PP-P[jmin])/PMA
-        PA=PA+max([PFAC,0.0])
-        NA=NA-min([PFAC,0.0])
-        
+    PMA=(PP+P[jmin])
+    PFAC=constants.RD*(TVRDIF_PP+TVRDIF[jmin])*(PP-P[jmin])/PMA
+    PA0=max([PFAC,0.0])
+    NA0=-min([PFAC,0.0])
+
     #
-    #   ***   Find residual positive area above INB and TO  ***
-    #         and finalize estimate of LNB and its temperature
+    #   ***  Find the highest level of neutral buoyancy, INB  ***
     #
-        PAT=0.0
-        TOB=T[INB]
-        LNB=P[INB]
-        if (INB < nlvl-1):
-            PINB=(P[INB+1]*TVRDIF[INB]-P[INB]*TVRDIF[INB+1])/(TVRDIF[INB]-TVRDIF[INB+1])
-            LNB=PINB
-            PAT=constants.RD*TVRDIF[INB]*(P[INB]-PINB)/(P[INB]+PINB)
-            TOB=(T[INB]*(PINB-P[INB+1])+T[INB+1]*(P[INB]-PINB))/(P[INB]-P[INB+1])
-    
-    #
-    #   ***   Find CAPE  ***
-    #            
-        CAPED=PA+PAT-NA
-        CAPED=max([CAPED,0.0])
-        # set the flag to OK if procedure reached this point
+    # A candidate INB is a buoyant level at or above JMIN whose next level is not buoyant,
+    # or the top of the profile. Each candidate replaces the one below it
+    CAPED=0.0
+    TOB=np.nan
+    LNB=np.nan
+    IFLAG=4
+
+    # candidate: the parcel is buoyant at PP and no longer buoyant at JMIN
+    if (TVRDIF_PP > 0) and (TVRDIF[jmin] <= 0):
+        PINB=(P[jmin]*TVRDIF_PP-PP*TVRDIF[jmin])/(TVRDIF_PP-TVRDIF[jmin])
+        W=constants.RD*TVRDIF_PP*(PP-PINB)/(PP+PINB)
+        CAPED=max([W,0.0])
+        TOB=T[jmin]+(PINB-P[jmin])/DP*(T_BELOW-T[jmin])
+        LNB=PINB
         IFLAG=1
-        # Return the calculated outputs to the above program level 
-        return(CAPED,TOB,LNB,IFLAG)
+
+    for INB in range(jmin, nlvl, 1):
+
+        #
+        #   ***  Find positive and negative areas  ***
+        #                  via E94, EQN. 6.3.6)
+        #
+        if (INB > jmin):
+            PFAC=constants.RD*(TVRDIF[INB]+TVRDIF[INB-1])*(P[INB-1]-P[INB])/(P[INB]+P[INB-1])
+            PA=PA+max([PFAC,0.0])
+            NA=NA-min([PFAC,0.0])
+
+        # CHECK: Is this level a candidate?
+        if (TVRDIF[INB] > 0) and ((INB == nlvl-1) or (TVRDIF[INB+1] <= 0)):
+
+            #
+            #   ***   Find residual positive area above INB and TO  ***
+            #         and finalize estimate of LNB and its temperature
+            #
+            PAT=0.0
+            TOBC=T[INB]
+            LNBC=P[INB]
+            if (INB < nlvl-1):
+                PINB=(P[INB+1]*TVRDIF[INB]-P[INB]*TVRDIF[INB+1])/(TVRDIF[INB]-TVRDIF[INB+1])
+                LNBC=PINB
+                PAT=constants.RD*TVRDIF[INB]*(P[INB]-PINB)/(P[INB]+PINB)
+                TOBC=(T[INB]*(PINB-P[INB+1])+T[INB+1]*(P[INB]-PINB))/(P[INB]-P[INB+1])
+
+            #
+            #   ***   Find the buoyancy work up to this candidate  ***
+            #
+            W=(PA+PA0)+PAT-(NA+NA0)
+            CAPED=max([W,0.0])
+            TOB=TOBC
+            LNB=LNBC
+            IFLAG=1
+
+    # Return the calculated outputs to the above program level (IFLAG=4 if there is no candidate)
+    return(CAPED,TOB,LNB,IFLAG)
 
 
 @njit()
