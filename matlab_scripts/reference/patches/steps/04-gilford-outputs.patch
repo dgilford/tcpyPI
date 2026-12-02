@@ -1,0 +1,158 @@
+diff --git a/emanuel_2017_pcmin.m b/gilford_2016_pcmin.m
+rename from emanuel_2017_pcmin.m
+rename to gilford_2016_pcmin.m
+--- a/emanuel_2017_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -1,17 +1,26 @@
+-          function [PMIN,VMAX,TO,IFL]= pcmin(SST,PSL,P,T,R)
++%
++          function [PMIN,VMAX,TO,LNB,IFL]= gilford_2016_pcmin(SST,PSL,P,T,R)
+ %
+ %   Revised on 9/24/2005 to fix convergence problems at high pressure
+-%     Converted to MATLAB  5/17/2008.
+-%
+-%   Parcel-only reconstruction. Revert the 2017 CAPE lower bound and
+-%   zero-CAPE check. This file starts from Emanuel's published 2017 source.
++%     Converted to MATLAB  5/17/2008
++%
++%   Revised 7/20/15 by D. Gilford to output the LNB
++%   Revised 8/4/16 by D. Gilford to include lack of convergence if SST < 5C for TO/LNB
++%   Revised 8/5/16 by D. Gilford to fix the "cape()" function output and include LNB
++%   Revised 10/3/16 by D. Gilford to set the LNB to the pressure-weighted crossing of the buoyancy from negative to positive (the zero-line)
++%
++%   NOTE (11/17/2026): this copy PREDATES K. Emanuel's 2017 revision of pcmin.m that
++%   fixed the definition of JMIN (the lowest level at or above the parcel level; see
++%   Luke Davis 1/7/2017). Here JMIN is always 1, so levels below the parcel enter CAPE
++%   when the parcel pressure is below the lowest sounding level. tcpyPI >= v1.5
++%   implements the fix.
+ %
+ %   ***    This function calculates the maximum wind speed         ***
+ %   ***             and mimimum central pressure                   ***
+ %   ***    achievable in tropical cyclones, given a sounding       ***
+ %   ***             and a sea surface temperature.                 ***
+ %
+-%  INPUT:   SST: Sea surface temperature in %
++%  INPUT:   SST: Sea surface temperature in C
+ %
+ %           PSL: Sea level pressure (mb)
+ %
+@@ -34,6 +43,10 @@
+ %
+ %           TO is the outflow temperature (K)
+ %
++%	    LNB is the level of neutral bouyancy where the outflow temperature
++%		is found (hPa), i.e. where buoyancy is actually equal to zero under the 
++%		condition of an air parcel that is saturated at sea level pressure
++%
+ %           IFL is a flag: A value of 1 means OK; a value of 0
+ %              indicates no convergence (hypercane); a value of 2
+ %              means that the CAPE routine failed.
+@@ -70,15 +83,14 @@
+ %--------------------------------------------------------------------------
+ %
+ 	SSTK=SST+273.15;
+-%
+-% Defualt values
+-%
+-	TO=230.0;
+-    VMAX=0.0;
+-    PMIN=0.0;
+-    IFL=0;
++	TOMS=230.0;
+ %
+     if SST <= 5.0
++	 VMAX=0.0;
++	 PMIN=0.0;
++	 IFL=0;
++	 TO=0;
++	 LNB=0;
+ 	 return
+     end
+ %
+@@ -88,6 +100,9 @@
+ 	 T=T+273.15;
+ %
+     if min(T) <= 100.0
++	  VMAX=0.0;
++	  PMIN=0.0;
++	  IFL=0;
+ 	  return
+     end
+ %
+@@ -105,7 +120,7 @@
+       TP=T(NK);
+       RP=R(NK);
+       PP=P(NK);
+-      [CAPEA, ~, IFLAG]= cape(TP,RP,PP,T,R,P,SIG);
++      [CAPEA, ~, ~, IFLAG]= cape(TP,RP,PP,T,R,P,SIG);
+       if IFLAG ~= 1
+           IFL=2;
+       end    
+@@ -119,7 +134,7 @@
+       TP=T(NK);
+       PP=min(PM,1000.0);
+       RP=0.622.*R(NK).*PSL./(PP.*(0.622+R(NK))-R(NK).*PSL);
+-      [CAPEM, ~, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
++      [CAPEM, TOM, ~, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       if IFLAG ~= 1
+           IFL=2;
+       end    
+@@ -129,7 +144,7 @@
+       TP=SSTK;
+       PP=min(PM,1000.0);
+       RP=0.622.*ES0./(PP-ES0);
+-      [CAPEMS, TOMS, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
++      [CAPEMS, TOMS, LNB, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       TO=TOMS;
+       if IFLAG ~= 1
+           IFL=2;
+@@ -172,7 +187,7 @@
+ 	 VMAX=VREDUC.*sqrt(CKCD.*RAT.*FAC);
+ %
+ %  
+-     function [CAPED,TOB,IFLAG]= cape(TP,RP,PP,T,R,P,SIG)
++     function [CAPED,TOB,LNB,IFLAG]= cape(TP,RP,PP,T,R,P,SIG)
+ %
+ %     This function calculates the CAPE of a parcel with pressure PP (mb), 
+ %       temperature TP (K) and mixing ratio RP (gm/gm) given a sounding
+@@ -246,9 +261,11 @@
+ %   ***  Begin updraft loop   ***
+ %
+ 	NCMAX=0;
++%
+ 	JMIN=1e6;
+-%
++%    
+     for J=1:N,
++%
+ 	JMIN=min(JMIN,J);
+ %
+ %    ***  Parcel quantities below lifted condensation level   ***
+@@ -331,8 +348,9 @@
+         if TVRDIF(J) > 0
+             INB=max(INB,J);
+         end
+-    end    
++    end   
+     if INB == 1
++	LNB=0;
+         return
+     end    
+ %
+@@ -356,13 +374,16 @@
+ %
+        PAT=0.0;
+        TOB=T(INB);
++       LNB=P(INB);
+        if INB < N
+         PINB=(P(INB+1)*TVRDIF(INB)-P(INB)*TVRDIF(INB+1))/ ...
+          (TVRDIF(INB)-TVRDIF(INB+1));
++		LNB=PINB;
+         PAT=RD*TVRDIF(INB)*(P(INB)-PINB)/(P(INB)+PINB);
+ 	    TOB=(T(INB)*(PINB-P(INB+1))+T(INB+1)*(P(INB)-PINB))/ ...
+          (P(INB)-P(INB+1));
+        end
++
+ %
+ %   ***   Find CAPE  ***
+ %            
