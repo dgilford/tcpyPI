@@ -1,0 +1,49 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -123,7 +123,7 @@
+       PP=ordered_min(PM,1000.0);
+       RP=EPS.*R(NK).*PSL./(PP.*(EPS+R(NK))-R(NK).*PSL);
+       [CAPEM, TOM, ~, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+-      if IFLAG ~= 1
++      if IFLAG ~= 1 && IFLAG ~= 4
+           IFL=IFLAG;
+       end    
+ %
+@@ -134,10 +134,14 @@
+       RP=EPS.*ES0./(PP-ES0);
+       [CAPEMS, TOMS, LNB, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       TO=TOMS;
+-      if IFLAG ~= 1
++      if IFLAG ~= 1 && IFLAG ~= 4
+           IFL=IFLAG;
+       end    
+-      RAT=SSTK/TOMS;
++      if IFLAG == 4
++          RAT = SSTK / T(find(~isnan(T), 1));
++      else
++          RAT = SSTK / TOMS;
++      end
+       if IDISS == 0
+           RAT=1.0;
+       end    
+@@ -187,7 +191,8 @@
+ %       level of neutral buoyancy.  IFLAG is a flag
+ %       integer. If IFLAG = 1, routine is successful; if it is 0, routine did
+ %       not run owing to improper sounding (e.g.no water vapor at parcel level).
+-%       IFLAG=2 indicates that routine did not converge.                 
++%       IFLAG=2 indicates that the routine did not converge. IFLAG=3
++%       denotes missing temperature and IFLAG=4 denotes undefined outflow.
+ %-------------------------------------------------------------------------
+       first = find(~isnan(T), 1);
+       if isempty(first)
+@@ -340,8 +345,7 @@
+         end
+     end   
+     if INB == JMIN
+-        IFLAG=1;
+-	LNB=0;
++        TOB=NaN; LNB=NaN; IFLAG=4;
+         return
+     end    
+ %
