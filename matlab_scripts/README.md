@@ -36,3 +36,26 @@ The test reads five soundings and their Gilford reference outputs directly from
 sounding at 15°N, 50°W.
 The lock contains conda-forge builds for Linux x86-64 and Intel and Apple
 Silicon macOS. The Python environments also support Windows.
+
+## Replay the PI method changes
+
+The version graph, rule table, and patch equations are in
+`matlab_scripts/reference/PI_METHODS.pdf`. From the repository root, apply the
+numbered patches in order to a working copy of `emanuel_2017_pcmin.m`.
+
+```sh
+work=$(mktemp -d)
+git init -q "$work"
+cp matlab_scripts/emanuel_2017_pcmin.m "$work/"
+git -C "$work" apply --whitespace=nowarn "$PWD"/matlab_scripts/reference/patches/steps/*.patch
+```
+
+Stop after 01 for the pre-2015 construction or 04 for Gilford’s routine.
+Patch 04 renames the working file to `gilford_2016_pcmin.m` and adds
+outflow pressure. Patches 05–12 act directly on that file. Stop after 07
+for tcpyPI v1.0, 09 for v1.3, or 12 for v1.5.0. These stages reproduce
+the default PI settings on surface-first soundings and use Gilford’s
+output argument order.
+
+Run `pixi run --locked -e octave pc-min-patches` to test PI and CAPE at
+the starting point and after each patch.
