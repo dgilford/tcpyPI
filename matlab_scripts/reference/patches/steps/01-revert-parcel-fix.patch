@@ -1,0 +1,55 @@
+diff --git a/emanuel_2017_pcmin.m b/emanuel_2017_pcmin.m
+--- a/emanuel_2017_pcmin.m
++++ b/emanuel_2017_pcmin.m
+@@ -3,11 +3,8 @@
+ %   Revised on 9/24/2005 to fix convergence problems at high pressure
+ %     Converted to MATLAB  5/17/2008.
+ %
+-%   Revised again 1/7/2017 by Luke Davis to fix and improper definition of
+-%   JMIN, which should be the lowest profile level at or above the parcel
+-%   level in the calculation of CAPE. I am grateful to Luke and to Tim
+-%   Merlis for pointing out this error. In practice, the error was
+-%   usually less than 1 hPa in central pressure. 
++%   Parcel-only reconstruction. Revert the 2017 CAPE lower bound and
++%   zero-CAPE check. This file starts from Emanuel's published 2017 source.
+ %
+ %   ***    This function calculates the maximum wind speed         ***
+ %   ***             and mimimum central pressure                   ***
+@@ -203,15 +200,6 @@
+           R(N+1:Nold)=[];
+       end    
+       TVRDIF=zeros(1,N);
+-% 
+-%   ***   Get minimum sounding level at or above PP ***
+-%
+-      for i=1:N
+-          if P(i)<=PP
+-              JMIN=i;
+-              break
+-          end
+-      end
+ %
+ %   ***   Default values   ***
+ %      
+@@ -258,8 +246,10 @@
+ %   ***  Begin updraft loop   ***
+ %
+ 	NCMAX=0;
+-%    
+-    for J=JMIN:N,
++	JMIN=1e6;
++%
++    for J=1:N,
++	JMIN=min(JMIN,J);
+ %
+ %    ***  Parcel quantities below lifted condensation level   ***
+ %	 
+@@ -342,7 +332,7 @@
+             INB=max(INB,J);
+         end
+     end    
+-    if INB == JMIN
++    if INB == 1
+         return
+     end    
+ %
