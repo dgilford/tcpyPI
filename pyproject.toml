@@ -98,6 +98,7 @@ octave = "*"
 # Run and validate the Gilford routine against the reference values in
 # data/sample_data.nc.
 pc-min-octave = "octave-cli --no-history -qf matlab_scripts/reference/test_sample.m"
+pc-min-patches = "sh matlab_scripts/reference/test_patches.sh"
 
 [tool.pixi.target.osx-64.dependencies]
 # Workaround for duplicate LD_RPATH issue on MacOS 15.4

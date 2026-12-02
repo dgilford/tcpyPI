@@ -1,0 +1,105 @@
+% Run by test_patches.sh in a directory containing a single patched routine.
+args = argv();
+stage = str2double(args{1});
+
+% tcpyPI's example (hPa, degC, g/kg) with a cold upper sounding. A level at
+% 55 hPa distinguishes the strict cutoffs. The 55/45 tie drops 55 in v1.0.
+p = [1000 975 950 925 900 875 850 825 800 775 750 700 650 600 550 500 ...
+     450 400 350 300 250 225 200 175 150 125 100 70 60 55 45 20];
+t = [28 25 24 23 22 20 19 18 16 15 13 11 8 5 2 -2 -6 -11 -18 -27 -37 ...
+     -43 -49 -57 -65 -73 -79 -95 -98 -100 -97 -50];
+r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
+     0.11 0.08 0.05 0.03 0.014 0.005 0.003 0.002 0.002 0.002 0.002 0.001];
+
+% PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
+% were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
+% rows pin the intermediate calculations, in patch order.
+expected = [
+    854.665521508870  96.707171595552  175.15  NaN
+    848.005484379165  97.557502745632  175.15  NaN
+    839.467149718777  99.803728359741  173.15  NaN
+    839.873255080642  99.759888952129  173.15  NaN
+    839.873255080642  99.759888952129  173.15   55
+    848.436553508737  97.509709293784  175.15   60
+    848.437128118213  97.509660482303  175.15   60
+    848.437128118213  97.509660482303  175.15   60
+    848.464836401417  97.502141873272  175.15   60
+    848.464836401417  97.502141873272  175.15   60
+    855.178565324025  96.641829650860  175.15   60
+    855.178565324025  96.641829650860  175.15   60
+    855.178565324025  96.641829650860  175.15   60
+];
+if stage < 4
+    [pm, vm, to, flag] = emanuel_2017_pcmin(30, 1010, p, t, r);
+    lnb = NaN;
+else
+    [pm, vm, to, lnb, flag] = gilford_2016_pcmin(30, 1010, p, t, r);
+end
+assert([pm vm to lnb], expected(stage+1, :), 1e-9);
+assert(flag, 1);
+
+% Restore the published example's upper levels. Its outflow falls between
+% pressure levels, so both interpolated outputs can be checked against the tags.
+release = find([7 9 12] == stage);
+if ~isempty(release)
+    published = [
+        900.186494054823  82.490084792092  197.167491942121  84.912540289397
+        900.203919456005  82.484545588136  197.166613554266  84.916932228672
+        902.635827447016  82.171339998654  197.108013642698  85.209931786511
+    ];
+    [pm, vm, to, lnb, flag] = gilford_2016_pcmin(30, 1010, [p(1:end-5) 70 50], ...
+        [t(1:end-5) -73 -64], [r(1:end-5) 0.002 0.002]);
+    assert([pm vm to lnb], published(release, :), 1e-9);
+    assert(flag, 1);
+end
+
+if stage >= 7
+    % All Python releases return missing physical outputs at the pressure floor.
+    [pm, vm, to, lnb, flag] = gilford_2016_pcmin(30, 350, p, t, r);
+    assert(all(isnan([pm vm to lnb])));
+    if stage < 11
+        assert(flag, 0);
+    else
+        assert(flag, 2);
+    end
+
+    % A stable layer has zero parcel CAPE. PI still has a finite pressure and wind.
+    p = [1000 975 950 925 50];
+    t = 310 * ones(size(p));          % K
+    r = 0.001 * ones(size(p));        % kg/kg
+    [w, to, lnb, flag] = cape(300, 0.001, 990, t, r, p, 0);
+    [pm, vm, pi_to, pi_lnb, pi_flag] = gilford_2016_pcmin(6, 1010, p, t-273.15, 1000*r);
+    assert(w, 0);
+    assert([pm vm], [1010 0]);
+    if stage == 12
+        assert(all(isnan([to lnb pi_to pi_lnb])));
+        assert([flag pi_flag], [4 1]);
+    else
+        assert([to lnb pi_to pi_lnb], [310 0 310 0]);
+        if stage < 9
+            assert([flag pi_flag], [2 2]);
+        else
+            assert([flag pi_flag], [1 1]);
+        end
+    end
+
+    % Above every retained level, the fixed parcel search finds no launch index.
+    [w, to, lnb, flag] = cape(300, 0.001, 45, t, r, p, 0);
+    if stage < 10
+        assert([w to lnb flag], [0 310 925 1]);
+    else
+        assert([w flag], [0 4]);
+        assert(all(isnan([to lnb])));
+    end
+
+    % v1.0 skips a leading temperature gap. From v1.1 the default rejects it.
+    t(1) = NaN;
+    [w, to, lnb, flag] = cape(300, 0.001, 990, t, r, p, 0);
+    if stage >= 9
+        assert(all(isnan([w to lnb])));
+        assert(flag, 3);
+    else
+        assert([w to lnb flag], [0 310 0 2]);
+    end
+end
+fprintf('PI patch stage %02d passed\n', stage);

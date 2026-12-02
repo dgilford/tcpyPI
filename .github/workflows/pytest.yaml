@@ -60,3 +60,6 @@ jobs:
     - name: Validate both MATLAB references under Octave
       run: |
         pixi run --locked -e octave pc-min-octave
+
+    - name: Replay and test the twelve PI patches
+      run: pixi run --locked -e octave pc-min-patches
