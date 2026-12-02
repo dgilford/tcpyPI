@@ -94,6 +94,11 @@ platforms = ["linux-64", "osx-64", "osx-arm64"]
 # (e.g. gilford_2016_pcmin.m) without a MATLAB license.
 octave = "*"
 
+[tool.pixi.feature.octave.tasks]
+# Run and validate the Gilford routine against the reference values in
+# data/sample_data.nc.
+pc-min-octave = "octave-cli --no-history -qf matlab_scripts/reference/test_sample.m"
+
 [tool.pixi.target.osx-64.dependencies]
 # Workaround for duplicate LD_RPATH issue on MacOS 15.4
 # <https://github.com/prefix-dev/pixi/issues/3479>

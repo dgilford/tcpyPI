@@ -21,3 +21,18 @@ Some early returns leave outputs unassigned. The reference fields in
 `data/sample_data.nc` were generated with his routine. The historical
 `reference_calculations.m` script requires external MERRA2 files and
 overwrites that dataset.
+
+## Smoke test
+
+From the repository root, install the locked interpreter and run the checks.
+
+```sh
+pixi install --locked -e octave
+pixi run --locked -e octave pc-min-octave
+```
+
+The test reads five soundings and their Gilford reference outputs directly from
+`data/sample_data.nc`. It also checks Emanuel’s four outputs for the September
+sounding at 15°N, 50°W.
+The lock contains conda-forge builds for Linux x86-64 and Intel and Apple
+Silicon macOS. The Python environments also support Windows.
