@@ -50,6 +50,14 @@ Revision History:
       and LNB (CAPED=0), instead of the sentinels TOB=T[0], LNB=0 with IFLAG=1. In pi(), TO is
       then missing like OTL; the pcmin.m convention (lowest-level temperature) is used only in
       the efficiency ratio during the iteration, so VMAX and PMIN are unchanged.
+  Revised 12/1/2026 by B. Mares and D. Gilford (first-layer trapezoid):
+    - cape(): the layer between the parcel and JMIN is integrated from the parcel's buoyancy
+      at its own pressure PP (pcmin.m: zero buoyancy at PP), so CAPE no longer jumps when PP
+      crosses a sounding level. The environment at PP is interpolated linearly in pressure
+      from the level below the parcel, which therefore now enters CAPE.
+    - cape(): JMIN counts as a buoyant level, and a parcel buoyant at PP but at no level above
+      it has its level of neutral buoyancy between PP and JMIN. pcmin.m gives these parcels
+      zero CAPE (IFLAG=4).
 """
 # doctest: +ELLIPSIS
 
@@ -127,8 +135,8 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
             - ``0``: improper sounding/parcel
             - ``2``: did not converge
             - ``3``: missing values in input profile
-            - ``4``: no level of neutral buoyancy (no level strictly above
-              JMIN, the lowest level at or above the parcel, is buoyant).
+            - ``4``: no level of neutral buoyancy (the parcel is buoyant
+              neither at its own pressure nor at any level above it).
               CAPED=0, and TOB and LNB are missing.
     """
     #
@@ -288,6 +296,23 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
             
 
     #
+    #   ***  Find the buoyancy of the parcel at its own pressure, PP  ***
+    #
+    # The environment at PP is interpolated linearly in pressure between the level
+    # below the parcel and JMIN (held at its JMIN value if there is no level below)
+    TV_J=utilities.Trho(T[jmin],R[jmin],R[jmin])
+    if (jmin > 0):
+        DP=P[jmin-1]-P[jmin]
+        A=(PP-P[jmin])/DP
+        TV_PP=TV_J+A*(utilities.Trho(T[jmin-1],R[jmin-1],R[jmin-1])-TV_J)
+        T_BELOW=T[jmin-1]
+    else:
+        DP=1.0
+        TV_PP=TV_J
+        T_BELOW=T[jmin]
+    TVRDIF_PP=utilities.Trho(TP,RP,RP)-TV_PP
+
+    #
     #  ***  Begin loop to find Positive areas (PA) and Negative areas (NA) ***
     #                  ***  and CAPE from reversible ascent ***
     NA=0.0
@@ -296,13 +321,24 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #
     #   ***  Find maximum level of positive buoyancy, INB    ***
     #
-    INB=jmin
-    for j in range(nlvl-1, jmin, -1):
+    # NOTE: JMIN itself is included, unlike pcmin.m
+    INB=jmin-1
+    for j in range(nlvl-1, jmin-1, -1):
         if (TVRDIF[j] > 0):
             INB=max([INB,j])
 
-    # CHECK: Is any level above JMIN buoyant? If not, return zero CAPE (IFLAG=4)
-    if (INB==jmin):
+    # CHECK: Is any level at or above JMIN buoyant?
+    if (INB < jmin):
+        # If not, but the parcel is buoyant at PP, the LNB is the zero crossing between PP and JMIN
+        if (TVRDIF_PP > 0):
+            PINB=(P[jmin]*TVRDIF_PP-PP*TVRDIF[jmin])/(TVRDIF_PP-TVRDIF[jmin])
+            CAPED=constants.RD*TVRDIF_PP*(PP-PINB)/(PP+PINB)
+            CAPED=max([CAPED,0.0])
+            TOB=T[jmin]+(PINB-P[jmin])/DP*(T_BELOW-T[jmin])
+            LNB=PINB
+            IFLAG=1
+            return(CAPED,TOB,LNB,IFLAG)
+        # Otherwise, return zero CAPE (IFLAG=4)
         CAPED=0
         TOB=np.nan
         LNB=np.nan
@@ -324,10 +360,11 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #
     #   ***   Find area between parcel pressure and first level above it ***
     #
+    # NOTE: a trapezoid from the buoyancy at PP; pcmin.m takes zero buoyancy at PP
         PMA=(PP+P[jmin])
-        PFAC=constants.RD*(PP-P[jmin])/PMA
-        PA=PA+PFAC*max([TVRDIF[jmin],0.0])
-        NA=NA-PFAC*min([TVRDIF[jmin],0.0])
+        PFAC=constants.RD*(TVRDIF_PP+TVRDIF[jmin])*(PP-P[jmin])/PMA
+        PA=PA+max([PFAC,0.0])
+        NA=NA-min([PFAC,0.0])
         
     #
     #   ***   Find residual positive area above INB and TO  ***
@@ -837,11 +874,11 @@ def pi(
         >>> R = level_data[:, 2]
         >>> VMAX, PMIN, IFL, TO, OTL = pi(SSTC, MSL, P, TC, R)
         >>> print(f"VMAX: {VMAX}\nPMIN: {PMIN}\nIFL: {IFL}\nTO: {TO}\nOTL: {OTL}")
-        VMAX: 82.1713...
-        PMIN: 902.6358...
+        VMAX: 82.1959...
+        PMIN: 902.4389...
         IFL: 1
-        TO: 197.1080...
-        OTL: 85.2099...
+        TO: 197.1137...
+        OTL: 85.1811...
 
     Exceptional cases:
         - SST is missing, e.g. over land
@@ -860,7 +897,7 @@ def pi(
 
         - Mixing ratios contain a nan
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
-            (82.1713..., 902.6358..., 1, 197.1080..., 85.2099...)
+            (82.1959..., 902.4389..., 1, 197.1137..., 85.1811...)
     """
     if outflow_source == "cape_star":
         outflow_source_flag = 0

@@ -70,9 +70,32 @@ def test_pi_outflow_source_cape_star_and_cape_env_smoke():
 
 
 def _no_env_lnb_profile():
-    # Column from data/sample_data.nc (MERRA-2 2004, September, 45N 30E), rounded.
+    # Column from data/sample_data.nc (MERRA-2 2004, March, 20N 72.5E), rounded.
     # The environmental parcel has no level of neutral buoyancy at convergence,
     # while the saturated (CAPE*) parcel does (GitHub issue #90).
+    SSTC = 27.62
+    MSL = 1010.16
+    level_data = np.array(
+        [
+            [1000.0, 27.17, 11.9037], [975.0, 28.39, 6.7599], [950.0, 28.88, 4.1026],
+            [925.0, 28.16, 3.3636], [900.0, 26.61, 3.29], [875.0, 24.79, 3.2292],
+            [850.0, 22.85, 3.2997], [825.0, 20.78, 3.515], [800.0, 18.63, 3.6806],
+            [775.0, 16.42, 3.7024], [750.0, 14.16, 3.5836], [725.0, 11.83, 3.3764],
+            [700.0, 9.51, 3.0703], [650.0, 5.22, 2.2181], [600.0, 1.63, 1.1615],
+            [550.0, -2.19, 0.6009], [500.0, -6.66, 0.473], [450.0, -11.63, 0.374],
+            [400.0, -17.33, 0.3345], [350.0, -24.07, 0.2567], [300.0, -31.8, 0.1427],
+            [250.0, -41.04, 0.0751], [200.0, -51.63, 0.0305], [150.0, -65.34, 0.0104],
+            [100.0, -78.64, 0.0021], [70.0, -79.41, 0.0024], [50.0, -69.62, 0.0026],
+            [40.0, -63.79, 0.0027], [30.0, -58.28, 0.0027], [20.0, -51.81, 0.0028],
+            [10.0, -41.54, 0.0031],
+        ]
+    )
+    return SSTC, MSL, level_data[:, 0], level_data[:, 1], level_data[:, 2]
+
+
+def _shallow_env_lnb_profile():
+    # Column from data/sample_data.nc (MERRA-2 2004, September, 45N 30E), rounded.
+    # At convergence the environmental parcel is buoyant only at its own level.
     SSTC = 20.51
     MSL = 1018.81
     level_data = np.array(
@@ -122,7 +145,23 @@ def test_cape_env_without_env_lnb_keeps_pi_when_outflow_not_used():
     assert ifl == 1
     assert vmax == 0.0
     assert pmin == pytest.approx(MSL)
-    assert np.isnan(t0) and np.isnan(otl)
+
+
+def test_cape_env_parcel_buoyant_only_at_its_own_level():
+    # The level of neutral buoyancy is about 1 hPa above the parcel, so the outflow
+    # temperature is the surface air temperature to within 0.1 K (GitHub issue #90)
+    SSTC, MSL, P, TC, R = _shallow_env_lnb_profile()
+
+    vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_env")
+    assert ifl == 1
+    assert np.all(np.isfinite([vmax, pmin]))
+    assert 998.0 < otl < 1000.0
+    assert abs(t0 - (TC[0] + 273.15)) < 0.1
+
+    # the default CAPE* outflow is in the upper troposphere
+    vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_star")
+    assert ifl == 1
+    assert t0 < 250.0 and otl < 400.0
 
 
 def test_cape_star_without_lnb_reports_missing_outflow():

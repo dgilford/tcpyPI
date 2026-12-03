@@ -1,8 +1,10 @@
 """Regression tests for the JMIN definition in ``cape()`` (GitHub issue #89).
 
 JMIN must be the lowest profile level at or above the parcel level (Luke Davis
-1/7/2017 fix, pcmin.m since 7/26/2017). Profile levels beneath the parcel
-(P > PP) must not influence CAPE, the LNB, or the outflow temperature.
+1/7/2017 fix, pcmin.m since 7/26/2017). The level just below the parcel sets
+the environment at the parcel pressure (interpolated linearly in pressure up
+to JMIN). Profile levels beneath that one must not influence CAPE, the LNB, or
+the outflow temperature.
 """
 
 import numpy as np
@@ -33,17 +35,35 @@ def test_levels_below_parcel_do_not_affect_cape(PP):
 
     full = cape(TP, RP, PP, T, R, P)
 
-    # same sounding with every level beneath the parcel removed
+    # the level just below the parcel and JMIN bracket the parcel; a parcel that
+    # sits exactly on a level needs no level below it
     above = P <= PP
-    trimmed = cape(TP, RP, PP, T[above], R[above], P[above])
+    jmin = int(np.argmax(above))
+    keep = np.arange(P.size) >= (jmin if P[jmin] == PP else jmin - 1)
+
+    # same sounding with every level beneath those removed
+    trimmed = cape(TP, RP, PP, T[keep], R[keep], P[keep])
     np.testing.assert_array_equal(full, trimmed)
 
-    # same sounding with the sub-parcel levels perturbed: result must not change
+    # same sounding with those lower levels perturbed: result must not change
     T_pert, R_pert = T.copy(), R.copy()
-    T_pert[~above] += 5.0
-    R_pert[~above] *= 0.5
+    T_pert[~keep] += 5.0
+    R_pert[~keep] *= 0.5
     perturbed = cape(TP, RP, PP, T_pert, R_pert, P)
     np.testing.assert_array_equal(full, perturbed)
+
+
+@pytest.mark.parametrize("PP", [990.0, 962.5, 930.0, 905.0])
+def test_level_just_below_parcel_sets_environment_at_parcel(PP):
+    # between levels, the environment at the parcel pressure is interpolated
+    # from the level below it, so that level does enter CAPE
+    _, _, P, T, R = _profile_si()
+    TP, RP, PP = _parcel(T, R, PP)
+    below = int(np.argmax(P <= PP)) - 1
+
+    T_pert = T.copy()
+    T_pert[below] += 5.0
+    assert cape(TP, RP, PP, T_pert, R, P)[0] < cape(TP, RP, PP, T, R, P)[0]
 
 
 def test_parcel_at_lowest_level_unchanged():
@@ -81,10 +101,10 @@ def _saturated_parcel_column():
     return SSTC, P, utilities.T_Ctok(level_data[:, 1]), level_data[:, 2] * 0.001
 
 
-def test_zero_cape_unless_buoyant_strictly_above_jmin():
-    # pcmin.m (2017) returns zero CAPE when no level strictly above JMIN is
-    # buoyant, even if the parcel is buoyant at JMIN itself. tcpyPI v1.x keeps
-    # this for parity; it makes CAPE discontinuous as PP crosses a level.
+def test_parcel_buoyant_only_at_jmin_keeps_first_layer_cape():
+    # A parcel that is buoyant only at JMIN keeps the work of its first layer, and
+    # its LNB is the zero crossing above JMIN. pcmin.m (2017) returns zero CAPE
+    # here, which makes CAPE jump as PP crosses a level.
     SSTC, P, T, R = _saturated_parcel_column()
     TP = utilities.T_Ctok(SSTC)
     ES0 = utilities.es_cc(SSTC)
@@ -92,11 +112,16 @@ def test_zero_cape_unless_buoyant_strictly_above_jmin():
     def cape_star(PP):
         return cape(TP, utilities.rv(ES0, PP), PP, T, R, P)
 
-    assert cape_star(1000.0)[0] > 0  # JMIN = 0: buoyant layer above P[0]
+    at_level = cape_star(1000.0)  # JMIN = 0: buoyant layer above P[0]
+    assert at_level[0] > 0
     assert cape_star(990.0)[0] > 0
     CAPED, TOB, LNB, IFLAG = cape_star(999.9)  # JMIN = 1, buoyant only at JMIN
-    assert CAPED == 0 and IFLAG == 4
-    assert np.isnan(TOB) and np.isnan(LNB)
+    assert IFLAG == 1
+    assert P[2] < LNB < P[1]
+    assert T[2] < TOB < T[1]
+    # 0.1 hPa above the level, CAPE and the LNB have barely moved
+    np.testing.assert_allclose(CAPED, at_level[0], rtol=2e-2)
+    np.testing.assert_allclose(LNB, at_level[2], atol=1.5)
 
 
 def test_no_level_above_parcel_returns_zero_cape():
