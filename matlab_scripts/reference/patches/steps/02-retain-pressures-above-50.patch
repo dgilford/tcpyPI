@@ -1,0 +1,12 @@
+diff --git a/emanuel_2017_pcmin.m b/emanuel_2017_pcmin.m
+--- a/emanuel_2017_pcmin.m
++++ b/emanuel_2017_pcmin.m
+@@ -184,7 +184,7 @@
+ %       not run owing to improper sounding (e.g.no water vapor at parcel level).
+ %       IFLAG=2 indicates that routine did not converge.                 
+ %-------------------------------------------------------------------------
+-      ptop=59;   %  Pressure below which sounding is ignored
++      ptop=50;   %  Pressure below which sounding is ignored
+ %------------------------------------------------------------------------      
+       Nold=max(size(P));
+       N=1;

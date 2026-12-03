@@ -1,0 +1,230 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -44,9 +44,8 @@
+ %		is found (hPa), i.e. where buoyancy is actually equal to zero under the 
+ %		condition of an air parcel that is saturated at sea level pressure
+ %
+-%           IFL is a flag: A value of 1 means OK; a value of 0
+-%              indicates no convergence (hypercane); a value of 2
+-%              means that the CAPE routine failed.
++%           IFL is 1 on success. A pressure failure returns 0. Parcel
++%           failures propagate their status, including 3 for missing data.
+ %
+ %-----------------------------------------------------------------------------
+ %
+@@ -80,15 +79,13 @@
+ %--------------------------------------------------------------------------
+ %
+ 	SSTK=SST+273.15;
+-	TOMS=230.0;
+-%
++    PMIN = NaN;
++    VMAX = NaN;
++    TO = NaN;
++    LNB = NaN;
++    IFL = 0;
+     if SST <= 5.0
+-	 VMAX=0.0;
+-	 PMIN=0.0;
+-	 IFL=0;
+-	 TO=0;
+-	 LNB=0;
+-	 return
++        return
+     end
+ %
+ 	ES0=6.112.*exp(17.67.*SST./(243.5+SST));
+@@ -96,15 +93,10 @@
+ 	 R=R.*0.001;
+ 	 T=T+273.15;
+ %
+-    if min(T) <= 100.0
+-	  VMAX=0.0;
+-	  PMIN=0.0;
+-	  IFL=0;
+-	  return
+-    end
+-%
+-%   ***   Default value   ***
+-%
++    if ~any(isnan(T)) && min(T) <= 100.0
++        return
++    end
++    R(isnan(R)) = 0;
+ 	IFL=1;
+ %
+ 	NP=0;
+@@ -117,10 +109,7 @@
+       TP=T(NK);
+       RP=R(NK);
+       PP=P(NK);
+-      [CAPEA, ~, ~, IFLAG]= cape(TP,RP,PP,T,R,P,SIG);
+-      if IFLAG ~= 1
+-          IFL=2;
+-      end    
++      CAPEA = cape(TP,RP,PP,T,R,P,SIG);
+ %
+ %   ***   Begin iteration to find mimimum pressure   ***
+ %
+@@ -130,22 +119,22 @@
+ %   ***  Find CAPE at radius of maximum winds   ***
+ %
+       TP=T(NK);
+-      PP=min(PM,1000.0);
++      PP=ordered_min(PM,1000.0);
+       RP=EPS.*R(NK).*PSL./(PP.*(EPS+R(NK))-R(NK).*PSL);
+       [CAPEM, TOM, ~, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       if IFLAG ~= 1
+-          IFL=2;
++          IFL=IFLAG;
+       end    
+ %
+ %  ***  Find saturation CAPE at radius of maximum winds   ***
+ %
+       TP=SSTK;
+-      PP=min(PM,1000.0);
++      PP=ordered_min(PM,1000.0);
+       RP=0.622.*ES0./(PP-ES0);
+       [CAPEMS, TOMS, LNB, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       TO=TOMS;
+       if IFLAG ~= 1
+-          IFL=2;
++          IFL=IFLAG;
+       end    
+       RAT=SSTK/TOMS;
+       if IDISS == 0
+@@ -159,7 +148,7 @@
+     TV1=T(1).*(1.+R(1)/EPS)./(1.+R(1));
+ 	TVAV=0.5.*(TV1+SSTK.*(1.+RS0./EPS)/(1.+RS0));
+ 	CAT=CAPEM-CAPEA+0.5.*CKCD.*RAT.*(CAPEMS-CAPEM);
+-	CAT=max(CAT,0.0);
++	CAT=ordered_max(CAT,0.0);
+ 	PNEW=PSL.*exp(-CAT./(287.04.*TVAV));
+ %
+ %   ***  Test for convergence   ***
+@@ -168,9 +157,11 @@
+ 	PM=PNEW;
+ 	NP=NP+1;
+     if NP > 200  || PM < 400
+-	  PMIN=PSL;
+-	  VMAX=0;
+-	  IFL=0;
++      PMIN = NaN;
++      VMAX = NaN;
++      TO = NaN;
++      LNB = NaN;
++      IFL = 0;
+ 	  return
+     end
+ %
+@@ -178,7 +169,7 @@
+ %      
+ 	 CATFAC=0.5.*(1.+1./b);
+ 	 CAT=CAPEM-CAPEA+CKCD.*RAT.*CATFAC.*(CAPEMS-CAPEM);
+-	 CAT=max(CAT,0.0);
++	 CAT=ordered_max(CAT,0.0);
+ 	 PMIN=PSL.*exp(-CAT./(287.04.*TVAV));
+ %
+      FAC=max(0.0,(CAPEMS-CAPEM));
+@@ -197,12 +188,20 @@
+ %       not run owing to improper sounding (e.g.no water vapor at parcel level).
+ %       IFLAG=2 indicates that routine did not converge.                 
+ %-------------------------------------------------------------------------
++      first = find(~isnan(T), 1);
++      if isempty(first)
++          error('pc_min:noTemperature', 'No observed temperature in the sounding');
++      end
++      if any(isnan(T(first:end)))
++          CAPED = NaN; TOB = NaN; LNB = NaN; IFLAG = 3;
++          return
++      end
+       % tcpyPI excludes the first level nearest 50 hPa and all later levels.
+       [~, nearest] = min(abs(P - 50));
+-      N = nearest - 1;
+-      P = P(1:N);
+-      T = T(1:N);
+-      R = R(1:N);
++      P = P(first:nearest-1);
++      T = T(first:nearest-1);
++      R = R(first:nearest-1);
++      N = numel(P);
+       TVRDIF=zeros(1,N);
+ %
+ %   ***   Default values   ***
+@@ -214,7 +213,7 @@
+ %   ***   Check that sounding is suitable    ***
+ %
+       if RP < 1e-6 || TP < 200
+-       IFLAG=0;
++       IFLAG=0; TOB=NaN; LNB=NaN;
+        return
+       end            
+ %
+@@ -237,7 +236,7 @@
+       ESP=6.112*exp(17.67.*TPC/(243.5+TPC));
+       EVP=RP*PP/(EPS+RP);
+       RH=EVP/ESP;
+-      RH=min(RH,1.0);
++      RH=ordered_min(RH,1.0);
+       ALV=ALV0+CPVMCL*TPC;
+       S=(CPD+RP*CL)*log(TP)-RD*log(PP-EVP)+...
+          ALV*RP./TP-RP*RV*log(RH);            
+@@ -309,7 +308,7 @@
+ %   ***   Bail out if things get out of hand   ***
+ %
+        if NC > 500 || ENEW > (P(J)-1)
+-            IFLAG=2;
++            IFLAG=2; TOB=T(1); LNB=P(1);
+             return
+        end
+ %       
+@@ -339,6 +338,7 @@
+         end
+     end   
+     if INB == 1
++        IFLAG=2;
+ 	LNB=0;
+         return
+     end    
+@@ -348,16 +348,16 @@
+     if INB > 1
+         for J=(JMIN+1):INB
+             PFAC=RD*(TVRDIF(J)+TVRDIF(J-1))*(P(J-1)-P(J))/(P(J)+P(J-1));
+-            PA=PA+max(PFAC,0.0);
+-            NA=NA-min(PFAC,0.0);
++            PA=PA+ordered_max(PFAC,0.0);
++            NA=NA-ordered_min(PFAC,0.0);
+         end    
+   
+ %   ***   Find area between parcel pressure and first level above it ***
+ %
+         PMA=(PP+P(JMIN)) ;
+         PFAC=RD*(PP-P(JMIN))/PMA;
+-        PA=PA+PFAC*max(TVRDIF(JMIN),0.0);
+-        NA=NA-PFAC*min(TVRDIF(JMIN),0.0);
++        PA=PA+PFAC*ordered_max(TVRDIF(JMIN),0.0);
++        NA=NA-PFAC*ordered_min(TVRDIF(JMIN),0.0);
+ %
+ %   ***   Find residual positive area above INB and TO  ***
+ %
+@@ -377,7 +377,18 @@
+ %   ***   Find CAPE  ***
+ %            
+ 	 CAPED=PA+PAT-NA;
+-	 CAPED=max(CAPED,0.0);
++	 CAPED=ordered_max(CAPED,0.0);
+     end
+ %
+ 	return
++
++% Preserve a missing first argument in the scalar clips, as Python does.
++function value = ordered_max(value, lower)
++    if value < lower
++        value = lower;
++    end
++
++function value = ordered_min(value, upper)
++    if value > upper
++        value = upper;
++    end

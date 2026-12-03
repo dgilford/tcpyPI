@@ -1,0 +1,12 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -130,7 +130,7 @@
+ %
+       TP=SSTK;
+       PP=ordered_min(PM,1000.0);
+-      RP=0.622.*ES0./(PP-ES0);
++      RP=EPS.*ES0./(PP-ES0);
+       [CAPEMS, TOMS, LNB, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       TO=TOMS;
+       if IFLAG ~= 1

@@ -1,0 +1,12 @@
+diff --git a/emanuel_2017_pcmin.m b/emanuel_2017_pcmin.m
+--- a/emanuel_2017_pcmin.m
++++ b/emanuel_2017_pcmin.m
+@@ -112,7 +112,7 @@
+ %
+ %   ***   Begin iteration to find mimimum pressure   ***
+ %
+-      while (abs(PNEW-PMOLD)) > 0.2
++      while (abs(PNEW-PMOLD)) > 0.5
+ %
+ %   ***  Find CAPE at radius of maximum winds   ***
+ %

@@ -1,0 +1,4 @@
+# Preserve the CRLF bytes published by MIT on every checkout.
+matlab_scripts/emanuel_2017_pcmin.m -text
+# Unified diff hunks retain the MATLAB sources' native CRLF context.
+matlab_scripts/reference/patches/steps/*.patch -text -whitespace

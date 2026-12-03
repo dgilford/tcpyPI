@@ -1,0 +1,193 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=22mm,top=21mm,bottom=22mm,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,amssymb,booktabs,tabularx,array,xcolor,fancyhdr,graphicx}
+\pdfinfo{/Title (How the PI calculation changes from MATLAB to tcpyPI)
+  /Subject (The PI and CAPE patch sequence from Emanuel 2017 through Gilford and tcpyPI v1.0 to v1.5.0)}
+\definecolor{ink}{HTML}{183C48}
+\definecolor{secondary}{HTML}{595959}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small\sffamily\color{ink}Tropical cyclone potential intensity}
+\rhead{\small\sffamily\color{ink}Method comparison}
+\rfoot{\small\sffamily\thepage}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5.5pt}
+\setlength{\tabcolsep}{5pt}\renewcommand{\arraystretch}{1.2}
+\setlength{\emergencystretch}{2em}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\sect}[1]{{\Large\sffamily\bfseries\color{ink}#1\par}\smallskip}
+\newenvironment{patch}[2]{\par\addvspace{5pt}%
+  {\sffamily\bfseries #1\quad #2}\par\nobreak}{\par}
+\begin{document}
+\thispagestyle{plain}
+{\small\sffamily\color{ink}2 December 2026\par}
+{\LARGE\bfseries\sffamily\color{ink}How the PI calculation changes from MATLAB to tcpyPI\par}
+{\large Emanuel 2017, Gilford 2015--16 and tcpyPI v1.0 through v1.5.0\par}
+\medskip{\color{ink}\hrule height 0.8pt}\medskip
+
+Twelve MATLAB/Octave patches trace the changes in potential intensity and parcel CAPE from Emanuel's 2017 routine to tcpyPI v1.5.0. In the graph, error flags and output conventions appear in grey.
+
+\begin{center}
+\setlength{\unitlength}{1mm}
+\begin{picture}(137,111)
+\color{ink}\sffamily
+\newcommand{\versionbox}[2]{\put(0,#1){\framebox(81,6.5)[l]{\hspace{3mm}\small\bfseries #2}}}
+\newcommand{\patchline}[3][black]{\textcolor{#1}{\textbf{#2}\enspace #3}}
+\versionbox{104}{Emanuel 2017 \quad\texttt{emanuel\_2017\_pcmin.m}}
+\multiput(10,104)(0,-2){4}{\line(0,-1){1}}
+\put(10,97){\vector(0,-1){2.5}}
+\put(16,94.5){\makebox(125,9.5)[l]{\footnotesize\shortstack[l]{%
+\patchline{01}{Undo Emanuel's 2017 parcel-level fix (backward)}}}}
+\versionbox{88}{Pre-2015 construction of \texttt{pcmin.m}}
+\put(10,88){\vector(0,-1){16.5}}
+\put(16,71.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
+\patchline{02}{Lower the strict cutoff from $p>59$ to $p>50$ hPa}\\
+\patchline{03}{Relax the pressure tolerance from 0.2 to 0.5 hPa}\\
+\patchline[secondary]{04}{Return outflow pressure and match Gilford's early returns}}}}
+\versionbox{65}{Gilford 2015--16 \quad\texttt{gilford\_2016\_pcmin.m}}
+\put(10,65){\vector(0,-1){16.5}}
+\put(16,48.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
+\patchline{05}{Stop before the level nearest 50 hPa}\\
+\patchline{06}{Use $R_d/R_v$ in place of 0.622 for boundary-layer $\epsilon$}\\
+\patchline[secondary]{07}{Allow leading temperature gaps and adopt v1.0 failure returns}}}}
+\versionbox{42}{tcpyPI v1.0}
+\put(10,42){\vector(0,-1){11.5}}
+\put(16,30.5){\makebox(125,11.5)[l]{\footnotesize\shortstack[l]{%
+\patchline{08}{Use $R_d/R_v$ in place of 0.622 for saturated-parcel $\epsilon$}\\
+\patchline[secondary]{09}{Reject missing temperatures by default and change the no-outflow flag from 2 to 1}}}}
+\versionbox{24}{tcpyPI v1.3}
+\put(10,24){\vector(0,-1){16.5}}
+\put(16,7.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
+\patchline{10}{Reapply Emanuel's 2017 parcel-level fix}\\
+\patchline[secondary]{11}{Check upper temperatures and pressure order, and flag pressure failure as 2}\\
+\patchline[secondary]{12}{Return missing outflow and parcel flag 4 when no neutral level is defined}}}}
+\versionbox{1}{tcpyPI v1.5.0}
+\end{picture}
+\end{center}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}L{34mm}YYY@{}}
+\toprule Rule & Gilford 2015--16 & Emanuel 2017 & tcpyPI v1.5.0\\
+\midrule
+CAPE start index $J$ & First sounding level & First $p_j\le p_{\rm parcel}$ & First $p_j\le p_{\rm parcel}$\\
+Buoyancy needed for positive CAPE & A positive level above level 1 & A positive level above $J$ & A positive level above $J$\\
+Retained levels & $p_j>50$ hPa & $p_j>59$ hPa & Stop before the level nearest 50 hPa\\
+Pressure tolerance & 0.5 hPa & 0.2 hPa & 0.5 hPa\\
+Outer moisture ratio $\epsilon$ & 0.622 & 0.622 & $287.04/461.5$\\
+\bottomrule
+\end{tabularx}\end{center}
+
+{\small The table uses default PI settings on a surface-first sounding. The pre-2015 node is reconstructed from the 2017 source.\par}
+
+\newpage
+\sect{Patch equations \enspace 01--06}
+
+Number sounding levels from the bottom, $P_1>P_2>\cdots$, in hPa. The parcel launches at $p_p$. Its buoyancy $b_j$ (\texttt{TVRDIF}) is its density temperature minus the environment's at $P_j$, in kelvin.
+
+\begin{patch}{01}{CAPE start level}
+Emanuel starts the ascent at the first retained level at or above the parcel. The pre-2015 construction starts at the bottom of the sounding. For a launch within the column,
+\[
+ J\ (\texttt{JMIN})\colon\quad \min\{j:P_j\le p_p\}\ \longrightarrow\ 1 .
+\]
+For the first layer, the code uses the mean pressure $\bar p=(p_p+P_J)/2$ and a linear buoyancy profile $\tilde b$ from zero at launch to $b_J$ at $P_J$. Its contribution to CAPE is
+\[
+ W_0(J)=R_d\int_{P_J}^{p_p}\tilde b(p)\,\frac{\mathrm{d}p}{\bar p}
+ =R_d b_J\,\frac{p_p-P_J}{p_p+P_J}.
+\]
+Full layers start at $J+1$. If no $k>J$ has $b_k>0$, CAPE is zero. With $J=1$, the integral can include levels below the parcel launch.
+\end{patch}
+
+\begin{patch}{02}{Pressure cutoff}
+For cutoff $c$ (\texttt{ptop}), MATLAB keeps levels $1,\ldots,N$, with
+\[
+ N=\max\bigl(\{1\}\cup\{j:P_j>c\}\bigr),\qquad c:\ 59\ \longrightarrow\ 50~\mathrm{hPa}.
+\]
+A 55 hPa level is now available to the ascent. A level at exactly 50 hPa stays excluded.
+\end{patch}
+
+\begin{patch}{03}{Eyewall-pressure stopping rule}
+The eyewall pressure starts at $p_0=970$ hPa. Iteration stops at the first successful update where \texttt{PNEW} and \texttt{PMOLD} satisfy
+\[
+ |p_{n+1}-p_n|\le \tau,\qquad \tau:\ 0.2\ \longrightarrow\ 0.5~\mathrm{hPa}.
+\]
+Wind and central pressure use the CAPEs evaluated at $p_n$. On the published sounding, this patch alone moves $p_{\min}$ from 899.851 to 900.186 hPa.
+\end{patch}
+
+\begin{patch}{04}{Return the outflow pressure}
+Gilford returns the saturated parcel's outflow pressure $p_o$ (\texttt{LNB}). For the highest buoyant level $I$ above $J$ and last retained level $N$, the pressure already used for outflow temperature is
+\[
+ p_o=\begin{cases}
+ (P_{I+1}b_I-P_I b_{I+1})/(b_I-b_{I+1}),& I<N,\\
+ P_I,& I=N .
+ \end{cases}
+\]
+With no buoyant level above $J$, Gilford returns $p_o=0$. At SST $\le5\,^\circ$C, $T_o$ changes from 230 to 0 K and $p_o=0$. On the $\min T_j\le100$ K early return, Gilford leaves $T_o$ and $p_o$ unassigned.
+\end{patch}
+
+\begin{patch}{05}{Exclude the level nearest 50 hPa}
+Let $k=\min\arg\min_j|P_j-50|$. The retained indices change from $\{j:P_j>50\}$ to $\{j:j<k\}$. In a 60/40 hPa tie, $k$ is the 60 hPa level. Gilford retains it. Python drops it.
+\end{patch}
+
+\begin{patch}{06}{Boundary-layer moisture constant}
+Let $p_s$ be sea-level pressure, $p=\min(p_n,1000~\mathrm{hPa})$, and $r_1$ the lowest-level mixing ratio in kg/kg. Replace $\epsilon=0.622$ by $R_d/R_v=287.04/461.5$ in
+\[
+ r_m=\frac{\epsilon r_1 p_s}{p(\epsilon+r_1)-r_1 p_s},\qquad
+ T_\rho(T,r)=T\,\frac{1+r/\epsilon}{1+r}.
+\]
+The boundary-layer parcel launches with $r_m$. The pressure update uses the mean density temperature \texttt{TVAV}, $\bar T_\rho=\tfrac12[T_\rho(T_1,r_1)+T_\rho(T_s,r_*)]$, with $T_s$ the SST in kelvin. The saturated launch ratio $r_*$ still uses 0.622.
+\end{patch}
+
+\newpage
+\sect{Patch equations \enspace 07--12}
+
+Write $C$ for CAPE, $(T_o,p_o)$ for outflow temperature and pressure, and $(f_C,f_{\rm PI})$ for the parcel and PI status flags. $\mathrm{NaN}$ denotes a missing output.
+
+\begin{patch}{07}{Missing inputs and failure returns}
+Let $m$ index the first observed $T_j$. By default v1.0 skips leading gaps. A missing $T_j$ at $j\ge m$ gives $(C,f_C)=(\mathrm{NaN},3)$. PI replaces missing mixing ratios by zero. For a profile with no buoyant level above $J$,
+\[
+ (C,T_o,p_o,f_C):\quad(0,T_1,0,1)\ \longrightarrow\ (0,T_m,0,2).
+\]
+For launch mixing ratio $r_p<10^{-6}$ kg/kg or temperature $T_p<200$ K, v1.0 returns missing outflow and $f_C=0$. A failed parcel-temperature solve returns $(T_o,p_o,f_C)=(T_m,P_m,2)$.
+On pressure failure, $(p_{\min},V_{\max},f_{\rm PI})$ changes from $(p_s,0,0)$ to $(\mathrm{NaN},\mathrm{NaN},0)$. SST $\le5\,^\circ$C or $\min T_j\le100$ K also gives missing PI and flag 0. PI resets $f_{\rm PI}=1$ after ambient CAPE and copies subsequent parcel failures as $f_{\rm PI}=f_C$.
+\end{patch}
+
+\begin{patch}{08}{Saturated-parcel moisture constant}
+With launch pressure $p$ from patch 06 and saturation vapour pressure $e_s(T_s)$, the saturated parcel's launch mixing ratio changes from
+\[
+ r_*=\frac{0.622\, e_s(T_s)}{p-e_s(T_s)}
+ \quad\longrightarrow\quad
+ r_*=\frac{(R_d/R_v)\,e_s(T_s)}{p-e_s(T_s)} .
+\]
+This changes its CAPE and the sea-surface term in $\bar T_\rho$.
+\end{patch}
+
+\begin{patch}{09}{Missing-temperature default and parcel status}
+On a partly observed sounding, the default \texttt{miss\_handle} changes from 0 to 1. The condition for $f_C=3$ expands from a missing $T_j$ at $j\ge m$ to a missing $T_j$ anywhere in the profile. For a valid profile with no buoyant level above $J$, $(C,T_o,p_o)$ stays $(0,T_1,0)$ and $f_C:2\to1$.
+\end{patch}
+
+\begin{patch}{10}{Reapply Emanuel's parcel-level fix}
+The Python ascent moves its lower bound back to the parcel. The same $J$ sets the first-layer work $W_0(J)$ from patch 01 and the lower limit in the search for the highest buoyant level (\texttt{INB}).
+\[
+ J:\quad 1\ \longrightarrow\ \min\{j:P_j\le p_p\},\qquad
+ I=\max\{k>J:b_k>0\}.
+\]
+If that last set is empty, $C=0$, even if $b_J>0$. If no retained $P_j\le p_p$ exists, the Python parcel routine returns zero CAPE and flag 4.
+\end{patch}
+
+\begin{patch}{11}{Validity checks and pressure failure}
+A missing SST, SST $>100\,^\circ$C or $\max T_j>373.15$ K now gives missing PI outputs and $f_{\rm PI}=0$. For the second and third retained levels, $P_3>P_2$ gives $(C,T_o,p_o,f_C)=(0,\mathrm{NaN},\mathrm{NaN},0)$. On pressure failure, the outputs stay missing and the flag changes.
+\[
+ n_{\rm updates}>200\quad\text{or}\quad p_{n+1}<400~\mathrm{hPa}
+ \qquad\Longrightarrow\qquad f_{\rm PI}:0\to2 .
+\]
+\end{patch}
+
+\begin{patch}{12}{Undefined outflow}
+When $J$ exists but no $k>J$ is buoyant, the parcel return changes from
+\[
+ (C,T_o,p_o,f_C):\quad(0,T_1,0,1)\ \longrightarrow\
+ (0,\mathrm{NaN},\mathrm{NaN},4).
+\]
+The same result covers launches above the retained column. PI accepts flag 4. With default dissipative heating, the factor \texttt{RAT} uses $T_s/T_m$ if the saturated parcel has no outflow, and $T_s/T_o$ otherwise.
+\end{patch}
+\end{document}

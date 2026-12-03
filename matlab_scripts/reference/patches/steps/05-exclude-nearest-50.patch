@@ -1,0 +1,45 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -9,11 +9,8 @@
+ %   Revised 8/5/16 by D. Gilford to fix the "cape()" function output and include LNB
+ %   Revised 10/3/16 by D. Gilford to set the LNB to the pressure-weighted crossing of the buoyancy from negative to positive (the zero-line)
+ %
+-%   NOTE (11/17/2026): this copy PREDATES K. Emanuel's 2017 revision of pcmin.m that
+-%   fixed the definition of JMIN (the lowest level at or above the parcel level; see
+-%   Luke Davis 1/7/2017). Here JMIN is always 1, so levels below the parcel enter CAPE
+-%   when the parcel pressure is below the lowest sounding level. tcpyPI >= v1.5
+-%   implements the fix.
++%   Patched from Gilford's MATLAB routine to reproduce the historical tcpyPI
++%   releases. The output arguments retain their MATLAB order.
+ %
+ %   ***    This function calculates the maximum wind speed         ***
+ %   ***             and mimimum central pressure                   ***
+@@ -199,21 +196,12 @@
+ %       not run owing to improper sounding (e.g.no water vapor at parcel level).
+ %       IFLAG=2 indicates that routine did not converge.                 
+ %-------------------------------------------------------------------------
+-      ptop=50;   %  Pressure below which sounding is ignored
+-%------------------------------------------------------------------------      
+-      Nold=max(size(P));
+-      N=1;
+-      for i=Nold:-1:1,
+-          if P(i) > ptop
+-              N=max(N,i);
+-              break
+-          end    
+-      end   
+-      if N < Nold
+-          P(N+1:Nold)=[];
+-          T(N+1:Nold)=[];
+-          R(N+1:Nold)=[];
+-      end    
++      % tcpyPI excludes the first level nearest 50 hPa and all later levels.
++      [~, nearest] = min(abs(P - 50));
++      N = nearest - 1;
++      P = P(1:N);
++      T = T(1:N);
++      R = R(1:N);
+       TVRDIF=zeros(1,N);
+ %
+ %   ***   Default values   ***

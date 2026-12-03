@@ -1,0 +1,30 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -124,13 +124,14 @@
+ %
+ %   ***   Begin iteration to find mimimum pressure   ***
+ %
++      EPS = 287.04 / 461.5;
+       while (abs(PNEW-PMOLD)) > 0.5
+ %
+ %   ***  Find CAPE at radius of maximum winds   ***
+ %
+       TP=T(NK);
+       PP=min(PM,1000.0);
+-      RP=0.622.*R(NK).*PSL./(PP.*(0.622+R(NK))-R(NK).*PSL);
++      RP=EPS.*R(NK).*PSL./(PP.*(EPS+R(NK))-R(NK).*PSL);
+       [CAPEM, TOM, ~, IFLAG]=cape(TP,RP,PP,T,R,P,SIG);
+       if IFLAG ~= 1
+           IFL=2;
+@@ -155,8 +156,8 @@
+ %  ***  Initial estimate of minimum pressure   ***
+ %
+     RS0=RP;
+-    TV1=T(1).*(1.+R(1)/0.622)./(1.+R(1));
+-	TVAV=0.5.*(TV1+SSTK.*(1.+RS0./0.622)/(1.+RS0));
++    TV1=T(1).*(1.+R(1)/EPS)./(1.+R(1));
++	TVAV=0.5.*(TV1+SSTK.*(1.+RS0./EPS)/(1.+RS0));
+ 	CAT=CAPEM-CAPEA+0.5.*CKCD.*RAT.*(CAPEMS-CAPEM);
+ 	CAT=max(CAT,0.0);
+ 	PNEW=PSL.*exp(-CAT./(287.04.*TVAV));

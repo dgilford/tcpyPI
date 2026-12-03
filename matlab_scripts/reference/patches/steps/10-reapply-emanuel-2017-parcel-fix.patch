@@ -1,0 +1,38 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -250,11 +250,12 @@
+ %
+ 	NCMAX=0;
+ %
+-	JMIN=1e6;
+-%    
+-    for J=1:N,
+-%
+-	JMIN=min(JMIN,J);
++    JMIN = find(P <= PP, 1);
++    if isempty(JMIN)
++        CAPED = 0; TOB = NaN; LNB = NaN; IFLAG = 4;
++        return
++    end
++    for J=JMIN:N,
+ %
+ %    ***  Parcel quantities below lifted condensation level   ***
+ %	 
+@@ -331,13 +332,13 @@
+ %
+ %   ***  Find maximum level of positive buoyancy, INB    ***
+ %
+-	INB=1;
+-    for J=N:-1:JMIN;
++	INB=JMIN;
++    for J=N:-1:(JMIN+1);
+         if TVRDIF(J) > 0
+             INB=max(INB,J);
+         end
+     end   
+-    if INB == 1
++    if INB == JMIN
+         IFLAG=1;
+ 	LNB=0;
+         return

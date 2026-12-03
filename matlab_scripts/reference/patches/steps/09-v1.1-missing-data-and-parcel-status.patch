@@ -1,0 +1,21 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -192,7 +192,7 @@
+       if isempty(first)
+           error('pc_min:noTemperature', 'No observed temperature in the sounding');
+       end
+-      if any(isnan(T(first:end)))
++      if any(isnan(T))
+           CAPED = NaN; TOB = NaN; LNB = NaN; IFLAG = 3;
+           return
+       end
+@@ -338,7 +338,7 @@
+         end
+     end   
+     if INB == 1
+-        IFLAG=2;
++        IFLAG=1;
+ 	LNB=0;
+         return
+     end    

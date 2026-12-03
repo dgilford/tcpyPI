@@ -1,0 +1,50 @@
+diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
+--- a/gilford_2016_pcmin.m
++++ b/gilford_2016_pcmin.m
+@@ -44,7 +44,7 @@
+ %		is found (hPa), i.e. where buoyancy is actually equal to zero under the 
+ %		condition of an air parcel that is saturated at sea level pressure
+ %
+-%           IFL is 1 on success. A pressure failure returns 0. Parcel
++%           IFL is 1 on success. A pressure failure returns 2. Parcel
+ %           failures propagate their status, including 3 for missing data.
+ %
+ %-----------------------------------------------------------------------------
+@@ -84,16 +84,17 @@
+     TO = NaN;
+     LNB = NaN;
+     IFL = 0;
+-    if SST <= 5.0
++    if SST <= 5.0 || SST > 100.0 || isnan(SST)
+         return
+     end
+ %
+ 	ES0=6.112.*exp(17.67.*SST./(243.5+SST));
+ %    
+ 	 R=R.*0.001;
++	 TC=T;
+ 	 T=T+273.15;
+ %
+-    if ~any(isnan(T)) && min(T) <= 100.0
++    if ~any(isnan(T)) && (min(T) <= 100.0 || max(TC) > 100.0)
+         return
+     end
+     R(isnan(R)) = 0;
+@@ -161,7 +162,7 @@
+       VMAX = NaN;
+       TO = NaN;
+       LNB = NaN;
+-      IFL = 0;
++      IFL = 2;
+ 	  return
+     end
+ %
+@@ -212,7 +213,7 @@
+ %
+ %   ***   Check that sounding is suitable    ***
+ %
+-      if RP < 1e-6 || TP < 200
++      if P(3) > P(2) || RP < 1e-6 || TP < 200
+        IFLAG=0; TOB=NaN; LNB=NaN;
+        return
+       end            
