@@ -1,6 +1,7 @@
 import os
 from importlib import util
 
+import pytest
 import xarray as xr
 
 # Import run_sample.py directly from the file
@@ -30,6 +31,11 @@ def test_run_sample_dataset():
     # Load expected results and compare
     expected_ds = xr.open_dataset(EXPECTED_RAW_OUTPUT)
     xr.testing.assert_allclose(ds_out, expected_ds, rtol=1e-13, atol=1e-9)
+
+
+def test_run_sample_rejects_removed_outflow_source_argument():
+    with pytest.raises(TypeError, match="unexpected keyword argument 'outflow_source'"):
+        run_sample_dataset(DATA_FILE, outflow_source="cape_star")
 
 
 def test_run_sample_analyses():

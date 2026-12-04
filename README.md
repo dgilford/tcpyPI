@@ -79,16 +79,18 @@ Users who want to apply the PI calculation to a set of local environmental condi
 - `V_reduc` (default `0.8`): reduction from gradient wind to 10 m wind speed.
 - `ptop` (default `50` hPa): top pressure bound; setting too high can bias outflow level/temperature.
 - `miss_handle` (default `1`): missing-profile handling; `1` returns missing on any NaNs.
-- `outflow_source` (default `"cape_star"`): how outflow level/temperature are defined:
-  - `"cape_star"`: outflow is the LNB (`OTL`) and temperature (`T0`) from the saturated CAPE* calculation (default; BE02/pcmin behavior).
-  - `"cape_env"`: outflow is the LNB and temperature from the environmental CAPE (CAPEenv) on the final convergence iteration (see Gilford et al. 2021 discussion). Where the environmental parcel has no level of neutral buoyancy, outputs are missing with `IFL=4` (v1.5+; shallow, lower-tropospheric outflows are common in the subtropics).
+
+Following BE02, outflow pressure (`OTL`) and temperature (`TO`) come from the level of neutral
+buoyancy of the parcel saturated at the sea surface temperature (CAPE\*). If you previously
+passed `outflow_source="cape_star"`, omit the argument to reproduce those results.
+The former `"cape_env"` diagnostic has been removed.
 
 Example:
 
 ```python
 from tcpyPI import pi
 
-vmax, pmin, ifl, t0, otl = pi(SSTC, MSL, P, TC, R, CKCD=0.9, diss_flag=1, outflow_source="cape_env")
+vmax, pmin, ifl, t0, otl = pi(SSTC, MSL, P, TC, R, CKCD=0.9, diss_flag=1)
 ```
 
 ### Log Decomposition (Wing et al. 2015)
