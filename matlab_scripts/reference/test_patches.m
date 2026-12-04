@@ -174,4 +174,62 @@ if stage >= 12
     end
 end
 
+if stage >= 12
+    % Exercise the public PI guards and the parcel status returned to PI.
+    p = [1000 900 800 700 500 300 200 100 50];
+    t = [28 22 17 10 -5 -32 -50 -70 -56];  % degC
+    r = [16 12 9 6 3 1 0.1 0.01 0.001];    % g/kg
+    for sst = [NaN 5 101]
+        [pm, v, to, lnb, f] = pcmin(sst, 1010, p, t, r);
+        assert([pm v to lnb f], [NaN NaN NaN NaN 0]);
+    end
+    for entry = [-180 101 NaN; 0 0 3]  % invalid or missing temperature, expected PI flag
+        tt = t; tt(4) = entry(1);
+        [pm, v, to, lnb, f] = pcmin(30, 1010, p, tt, r);
+        assert([pm v to lnb f], [NaN NaN NaN NaN entry(2)]);
+    end
+    fail('pcmin(30, 1010, p, NaN(size(t)), r)', 'No observed temperature');
+    [w, to, lnb, f] = cape(198, 0.016, 1000, t+273.15, r/1000, p, 0);
+    assert([w to lnb f], [0 NaN NaN 0]);
+    [w, to, lnb, f] = cape(300, 0, 1000, t+273.15, r/1000, p, 0);
+    assert([w to lnb f], [0 NaN NaN 0]);
+    bad_p = p; bad_p([2 3]) = p([3 2]);
+    [w, to, lnb, f] = cape(300, 0.016, 1000, t+273.15, r/1000, bad_p, 0);
+    assert([w to lnb f], [0 NaN NaN 0]);
+
+    % An unphysically warm 100 hPa level trips the entropy solver's vapour-pressure guard.
+    t(8) = 90;
+    [w, to, lnb, f] = cape(303.15, 0.021, 1000, t+273.15, r/1000, p, 0);
+    assert([w to lnb f], [0 t(1)+273.15 p(1) 2]);
+    [pm, v, to, lnb, f] = pcmin(30, 1010, p, t, r);
+    assert([pm v to lnb f], [1010 0 t(1)+273.15 p(1) 2]);
+
+    % A hot, moist parcel exhausts the 500 entropy iterations at 950 hPa.
+    [w, to, lnb, f] = cape(356, 0.74, 1000, [356 346 320 290], ...
+        0.01*ones(1,4), [1000 950 900 50], 0);
+    assert([w to lnb f], [0 356 1000 2]);
+end
+
+if stage >= 16
+    % A buoyant retained top can lose to an earlier crossing or win outright.
+    [w1, ~, lnb1, f1] = dry_parcel([4 4 -8 -4 1]);
+    [w2, ~, lnb2, f2] = dry_parcel([4 4 -8 12 12]);
+    assert([f1 f2], [1 1]);
+    assert(w2 > w1 && w1 > 0);
+    assert(lnb1 > 1000*exp(-0.2) && lnb1 < 1000*exp(-0.1));
+    assert(lnb2, 1000*exp(-0.4), 1e-9);
+
+    % A shallow, cool column clips the negative pressure term to zero.
+    [pm, v, to, lnb, f] = pcmin(10, 1012, [1000 975 950 50], ...
+        [12.6 10.2 9.1 -59], [8.1 6.6 6.1 0.003]);
+    assert([pm v to lnb f], [1012 0 NaN NaN 1]);
+end
+
+if stage >= 18
+    % This synthetic supersaturated surface inversion exhausts the 200 PI iterations.
+    [pm, v, to, lnb, f] = pcmin(28, 907, [1000 850 700 500 300 200 100 50], ...
+        [16 23 3 -36 -71 -85 -63 -86], [30 11.5 3.7 0.5 0 0 0 0]);
+    assert([pm v to lnb f], [NaN NaN NaN NaN 2]);
+end
+
 fprintf('PI patch stage %s passed\n', args{1});
