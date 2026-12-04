@@ -47,28 +47,6 @@ def _example_profile():
     return SSTC, MSL, P, TC, R
 
 
-def test_pi_outflow_source_cape_star_and_cape_env_smoke():
-    SSTC, MSL, P, TC, R = _example_profile()
-
-    vmax1, pmin1, ifl1, t01, otl1 = tcpyPI.pi(
-        SSTC, MSL, P, TC, R, outflow_source="cape_star"
-    )
-    vmax2, pmin2, ifl2, t02, otl2 = tcpyPI.pi(
-        SSTC, MSL, P, TC, R, outflow_source="cape_env"
-    )
-
-    assert ifl1 == 1
-    assert ifl2 == 1
-    assert np.isfinite(vmax1)
-    assert np.isfinite(vmax2)
-    assert np.isfinite(pmin1)
-    assert np.isfinite(pmin2)
-    assert np.isfinite(t01)
-    assert np.isfinite(t02)
-    assert np.isfinite(otl1)
-    assert np.isfinite(otl2)
-
-
 def _no_env_lnb_profile():
     # Column from data/sample_data.nc (MERRA-2 2004, March, 20N 72.5E), rounded.
     # The environmental parcel has no level of neutral buoyancy at convergence,
@@ -116,58 +94,18 @@ def _shallow_env_lnb_profile():
     return SSTC, MSL, level_data[:, 0], level_data[:, 1], level_data[:, 2]
 
 
-def test_cape_env_without_env_lnb_returns_missing_ifl4():
-    SSTC, MSL, P, TC, R = _no_env_lnb_profile()
-
-    vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_env")
-    assert ifl == 4
-    assert np.isnan(vmax) and np.isnan(pmin) and np.isnan(t0) and np.isnan(otl)
-
-    # the same column is well-defined under the default CAPE* outflow
-    vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_star")
+@pytest.mark.parametrize("profile", [_no_env_lnb_profile, _shallow_env_lnb_profile])
+def test_cape_star_has_upper_outflow_for_stable_or_shallow_boundary_layer_parcel(profile):
+    vmax, pmin, ifl, t0, otl = tcpyPI.pi(*profile())
     assert ifl == 1
     assert np.all(np.isfinite([vmax, pmin, t0, otl]))
-    assert t0 < 250.0 and otl < 400.0  # an upper-tropospheric outflow
-
-
-def test_cape_env_without_env_lnb_keeps_pi_when_outflow_not_used():
-    SSTC, MSL, P, TC, R = _no_env_lnb_profile()
-
-    # diss_flag=0: RAT=1, so VMAX/PMIN do not depend on TO and match cape_star
-    env = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_env", diss_flag=0)
-    star = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_star", diss_flag=0)
-    assert env[2] == 1
-    assert env[:2] == star[:2]
-    assert np.isnan(env[3]) and np.isnan(env[4])
-
-    # CAPE* = 0 (cold SST): VMAX = 0 and PMIN = MSL regardless of the outflow
-    vmax, pmin, ifl, t0, otl = tcpyPI.pi(14.0, MSL, P, TC, R, outflow_source="cape_env")
-    assert ifl == 1
-    assert vmax == 0.0
-    assert pmin == pytest.approx(MSL)
-
-
-def test_cape_env_parcel_buoyant_only_at_its_own_level():
-    # The level of neutral buoyancy is about 1 hPa above the parcel, so the outflow
-    # temperature is the surface air temperature to within 0.1 K (GitHub issue #90)
-    SSTC, MSL, P, TC, R = _shallow_env_lnb_profile()
-
-    vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_env")
-    assert ifl == 1
-    assert np.all(np.isfinite([vmax, pmin]))
-    assert 998.0 < otl < 1000.0
-    assert abs(t0 - (TC[0] + 273.15)) < 0.1
-
-    # the default CAPE* outflow is in the upper troposphere
-    vmax, pmin, ifl, t0, otl = tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="cape_star")
-    assert ifl == 1
     assert t0 < 250.0 and otl < 400.0
 
 
 def test_cape_star_without_lnb_reports_missing_outflow():
     # SST too cold for the saturated parcel to be buoyant: CAPE* = 0
     SSTC, MSL, P, TC, R = _example_profile()
-    vmax, pmin, ifl, t0, otl = tcpyPI.pi(15.0, MSL, P, TC, R, outflow_source="cape_star")
+    vmax, pmin, ifl, t0, otl = tcpyPI.pi(15.0, MSL, P, TC, R)
     assert ifl == 1
     assert vmax == 0.0
     assert np.isfinite(pmin)
@@ -175,8 +113,6 @@ def test_cape_star_without_lnb_reports_missing_outflow():
     assert np.isnan(t0) and np.isnan(otl)
 
 
-def test_pi_outflow_source_invalid_value_raises():
-    SSTC, MSL, P, TC, R = _example_profile()
-    with pytest.raises(ValueError):
-        tcpyPI.pi(SSTC, MSL, P, TC, R, outflow_source="not_a_real_mode")
-
+def test_pi_rejects_removed_outflow_source_argument():
+    with pytest.raises(TypeError, match="unexpected keyword argument 'outflow_source'"):
+        tcpyPI.pi(*_example_profile(), outflow_source="cape_star")
