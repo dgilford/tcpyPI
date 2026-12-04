@@ -61,5 +61,5 @@ jobs:
       run: |
         pixi run --locked -e octave pc-min-octave
 
-    - name: Replay and test the twelve PI patches
+    - name: Replay and test the PI patch series
       run: pixi run --locked -e octave pc-min-patches

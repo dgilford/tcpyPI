@@ -1,0 +1,22 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -338,7 +338,7 @@
+     TV_PP = TV_J;
+     T_LOWER = T(JMIN);
+     if JMIN > 1
+-        weight = (PP - P(JMIN)) / (P(JMIN-1) - P(JMIN));
++        weight = log(PP / P(JMIN)) / log(P(JMIN-1) / P(JMIN));
+         TV_BELOW = T(JMIN-1) * (1 + R(JMIN-1)/EPS) / (1 + R(JMIN-1));
+         TV_PP = TV_J + weight * (TV_BELOW - TV_J);
+         T_LOWER = T(JMIN) + weight * (T(JMIN-1) - T(JMIN));
+@@ -352,7 +352,8 @@
+         % Include crossings in the launch layer and immediately above JMIN.
+         if B_LOWER > 0 && B_UPPER <= 0
+             fraction = B_LOWER / (B_LOWER - B_UPPER);
+-            PINB = P(J) + (1 - fraction) * (P_LOWER - P(J));
++            depth = log(P_LOWER / P(J));
++            PINB = P(J) * exp((1 - fraction) * depth);
+             peak = WORK + RD * B_LOWER * (P_LOWER - PINB) / (P_LOWER + PINB);
+             if peak > CAPED
+                 CAPED = peak;

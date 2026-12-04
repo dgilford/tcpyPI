@@ -1,0 +1,29 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -349,21 +349,20 @@
+     TOB = NaN; LNB = NaN; IFLAG = 4;
+     for J = JMIN:N
+         B_UPPER = TVRDIF(J);
++        depth = log(P_LOWER / P(J));
+         % Include crossings in the launch layer and immediately above JMIN.
+         if B_LOWER > 0 && B_UPPER <= 0
+             fraction = B_LOWER / (B_LOWER - B_UPPER);
+-            depth = log(P_LOWER / P(J));
+-            PINB = P(J) * exp((1 - fraction) * depth);
+-            peak = WORK + RD * B_LOWER * (P_LOWER - PINB) / (P_LOWER + PINB);
++            peak = WORK + 0.5 * RD * depth * fraction * B_LOWER;
+             if peak > CAPED
+                 CAPED = peak;
+-                LNB = PINB;
++                LNB = P(J) * exp((1 - fraction) * depth);
+                 TOB = T_LOWER + fraction * (T(J) - T_LOWER);
+                 IFLAG = 1;
+             end
+         end
+ 
+-        WORK = WORK + RD * (B_LOWER + B_UPPER) * (P_LOWER - P(J)) / (P_LOWER + P(J));
++        WORK = WORK + 0.5 * RD * depth * (B_LOWER + B_UPPER);
+         P_LOWER = P(J);
+         B_LOWER = B_UPPER;
+         T_LOWER = T(J);

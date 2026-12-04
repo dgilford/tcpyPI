@@ -40,9 +40,9 @@ Silicon macOS. The Python environments also support Windows.
 
 ## Replay the PI method changes
 
-The version graph, rule table, and patch equations are in
-`matlab_scripts/reference/PI_METHODS.pdf`. From the repository root, prepare
-a working directory and choose one of the two starting points below.
+The [methods report](reference/PI_METHODS.pdf) gives the version graph, rule
+table, and equations for each patch. From the repository root, prepare
+a working directory for either archived source.
 
 ```sh
 work=$(mktemp -d)
@@ -50,7 +50,7 @@ git init -q "$work"
 steps="$PWD/matlab_scripts/reference/patches/steps"
 ```
 
-All twelve patches act on a working file named `pcmin.m`. To replay the
+All patches act on a working file named `pcmin.m`. To replay the
 full sequence, start with an LF copy of the 2017 MIT source.
 
 ```sh
@@ -58,19 +58,43 @@ tr -d '\r' < matlab_scripts/pcmin_2017.m > "$work/pcmin.m"
 git -C "$work" apply --whitespace=nowarn "$steps"/*.patch
 ```
 
-After patch 04, `pcmin.m` matches `pcmin_2016.m`, so patches 05–12 can
-continue from that working file or start from `pcmin_2016.m`.
+After patch 04, `pcmin.m` matches `pcmin_2016.m`. To replay the remaining
+patches from the 2016 archive, start at patch 05.
 
 ```sh
 cp matlab_scripts/pcmin_2016.m "$work/pcmin.m"
 git -C "$work" apply --whitespace=nowarn \
-    "$steps"/0[5-9]-*.patch "$steps"/1[0-2]-*.patch
+    "$steps"/0[5-9]*.patch "$steps"/[1-9][0-9]*.patch
+```
+
+To advance a v1.5.0 working copy (stage 12) to v1.6, apply patches 13a through 20.
+
+```sh
+git -C "$work" apply --whitespace=nowarn "$steps"/1[3-9]*.patch "$steps"/20*.patch
 ```
 
 Stage 01 reconstructs the pre-2015 routine. Patch 04 adds outflow pressure.
-Stop after 07 for tcpyPI v1.0, 09 for v1.3, or 12 for v1.5.0. These stages
-reproduce the default PI settings on surface-first soundings and use the
-2016 output argument order.
+Stop after 07 for tcpyPI v1.0, 09 for v1.3, 12 for v1.5.0, or 20 for v1.6.
+These stages reproduce the default PI settings on surface-first soundings and
+use the 2016 output argument order.
 
-Run `pixi run --locked -e octave pc-min-patches` to test PI and CAPE at
-the starting point and after each patch.
+| Patch | Change since v1.5.0 |
+|---|---|
+| 13a | **Refactor.** Sum signed layer work from launch to the highest buoyant level found by the existing search. |
+| 13b | **Refactor.** Find crossings during the same ascent. Keep the highest eligible outflow, as in v1.5.0. |
+| 14 | Start the first trapezoid at the parcel’s buoyancy at launch. |
+| 15 | Admit outflow in the launch layer and immediately above the first sounding level at or above launch (JMIN). |
+| 16 | Select the candidate with the greatest positive work. With no positive-work candidate, return zero CAPE, missing outflow, and parcel flag 4. |
+| 17 | Interpolate the launch environment and buoyancy crossings in log pressure. |
+| 18 | Integrate whole layers and crossing triangles over their exact log-pressure depths. |
+| 19 | Retain every sounding level down to 50 hPa (`P >= 50`), instead of stopping before the level nearest 50 hPa. |
+| 20 | Conserve reversible specific entropy along unsaturated parcel ascents, replacing the empirical `PLCL` switch and dry-air Poisson cooling. |
+
+The saturated parcel supplies the MATLAB outflow throughout. Removing Python’s
+optional `cape_env` selector in v1.6 therefore requires no MATLAB patch.
+[Launch layer (#94)](https://github.com/dgilford/tcpyPI/pull/94) · [Maximum work (#96)](https://github.com/dgilford/tcpyPI/pull/96) · [Log pressure (#100)](https://github.com/dgilford/tcpyPI/pull/100) · [Outflow selector (#104)](https://github.com/dgilford/tcpyPI/pull/104) · [Pressure cutoff (#106)](https://github.com/dgilford/tcpyPI/pull/106) · [Unsaturated entropy (#107)](https://github.com/dgilford/tcpyPI/pull/107)
+
+Run `pixi run --locked -e octave pc-min-patches` to replay the series. The
+checks cover PI at every stage, shallow and competing outflows, and an
+analytic CAPE integral. On the published example, patch 20 gives 901.633493 hPa,
+82.439219 m/s, and outflow at 197.130785 K and 83.761625 hPa.
