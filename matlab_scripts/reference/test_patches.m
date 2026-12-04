@@ -14,6 +14,7 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 % PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
 % rows pin the intermediate calculations, in patch order. Stage 13 retains v1.5.0.
+% Stage 14 matches the Python launch-layer change (a8c49f6).
 expected = [
     854.665521508870  96.707171595552  175.15  NaN
     848.005484379165  97.557502745632  175.15  NaN
@@ -29,6 +30,7 @@ expected = [
     855.178565324025  96.641829650860  175.15   60
     855.178565324025  96.641829650860  175.15   60
     855.178565324025  96.641829650860  175.15   60
+    854.353505776069  96.753437191967  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
