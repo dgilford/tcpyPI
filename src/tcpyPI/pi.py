@@ -67,6 +67,7 @@ Revision History:
       zero CAPE with TOB and LNB at the highest buoyant level (IFLAG=1).
   Revised 12/3/2026 (log-pressure CAPE):
     - cape(): interpolate the launch environment and buoyancy crossings in log pressure.
+      Integrate each whole or partial layer with its exact log-pressure depth.
 """
 # doctest: +ELLIPSIS
 
@@ -134,6 +135,8 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         - CAPED : float
             Convective available potential energy (J/kg): the maximum
             buoyancy work over the candidate levels of neutral buoyancy.
+            Work integrates the parcel minus environment density temperature,
+            piecewise linear in log pressure from the parcel to each candidate.
         - TOB : float
             Temperature at level of neutral buoyancy (K).
         - LNB : float
@@ -318,6 +321,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         tv_below = utilities.Trho(T[jmin - 1], R[jmin - 1], R[jmin - 1])
         TV_PP += weight * (tv_below - TV_J)
         t_lower += weight * (T[jmin - 1] - T[jmin])
+
     # Signed work from launch to the lower end of each layer (J/kg).
     p_lower = PP
     b_lower = utilities.Trho(TP, RP, RP) - TV_PP
@@ -329,15 +333,16 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         b_upper = TVRDIF[j]
         depth = np.log(p_lower / P[j])
         if b_lower > 0 and b_upper <= 0:
+            # Work peaks at the buoyancy zero, a fraction of this layer's depth.
             fraction = b_lower / (b_lower - b_upper)
             lnb = P[j] * np.exp((1.0 - fraction) * depth)
-            peak = work + constants.RD * b_lower * (p_lower - lnb) / (p_lower + lnb)
+            peak = work + 0.5 * constants.RD * depth * fraction * b_lower
             if peak > CAPED:
                 CAPED = peak
                 LNB = lnb
                 TOB = t_lower + fraction * (T[j] - t_lower)
 
-        work += constants.RD * (b_lower + b_upper) * (p_lower - P[j]) / (p_lower + P[j])
+        work += 0.5 * constants.RD * depth * (b_lower + b_upper)
         p_lower, b_lower, t_lower = P[j], b_upper, T[j]
 
     # A parcel still buoyant at the retained top can attain its maximum there.
@@ -833,11 +838,11 @@ def pi(
         >>> R = level_data[:, 2]
         >>> VMAX, PMIN, IFL, TO, OTL = pi(SSTC, MSL, P, TC, R)
         >>> print(f"VMAX: {VMAX}\nPMIN: {PMIN}\nIFL: {IFL}\nTO: {TO}\nOTL: {OTL}")
-        VMAX: 82.3514...
-        PMIN: 901.9517...
+        VMAX: 82.4401...
+        PMIN: 901.6316...
         IFL: 1
-        TO: 197.1238...
-        OTL: 83.7959...
+        TO: 197.1308...
+        OTL: 83.7614...
 
     Exceptional cases:
         - SST is missing, e.g. over land
@@ -856,7 +861,7 @@ def pi(
 
         - Mixing ratios contain a nan
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
-            (82.3514..., 901.9517..., 1, 197.1238..., 83.7959...)
+            (82.4401..., 901.6316..., 1, 197.1308..., 83.7614...)
     """
     if outflow_source == "cape_star":
         outflow_source_flag = 0
