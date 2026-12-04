@@ -318,77 +318,52 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         tv_below = utilities.Trho(T[jmin - 1], R[jmin - 1], R[jmin - 1])
         TV_PP += weight * (tv_below - TV_J)
         T_BELOW=T[jmin-1]
-    TVRDIF_PP=utilities.Trho(TP,RP,RP)-TV_PP
+    b_lower = utilities.Trho(TP, RP, RP) - TV_PP
 
-    #
-    #  ***  Begin loop to find Positive areas (PA) and Negative areas (NA) ***
-    #                  ***  and CAPE from reversible ascent ***
-    NA=0.0
-    PA=0.0
+    # Keep launch and grid areas separate until the candidate work is evaluated.
+    PA0 = 0.0
+    NA0 = 0.0
+    PA = 0.0
+    NA = 0.0
+    p_lower = PP
+    t_lower = T_BELOW
+    CAPED = 0
+    TOB = np.nan
+    LNB = np.nan
+    for j in range(jmin, nlvl):
+        b_upper = TVRDIF[j]
+        if j == jmin:
+            pressure_drop = PP - P[j]
+            pressure_sum = PP + P[j]
+        else:
+            pressure_drop = P[j - 1] - P[j]
+            pressure_sum = P[j] + P[j - 1]
+        if b_lower > 0 and b_upper <= 0:
+            lnb = (P[j] * b_lower - p_lower * b_upper) / (b_lower - b_upper)
+            residual = constants.RD * b_lower * (p_lower - lnb) / (p_lower + lnb)
+            peak = (PA + PA0) + residual - (NA + NA0)
+            if peak > CAPED:
+                CAPED = peak
+                LNB = lnb
+                if j == jmin:
+                    TOB = T[j] + (lnb - P[j]) / DP * (T_BELOW - T[j])
+                else:
+                    TOB = (t_lower * (lnb - P[j]) + T[j] * (p_lower - lnb)) / pressure_drop
 
-    #
-    #   ***   Find area between parcel pressure and first level above it ***
-    #
-    # NOTE: a trapezoid from the buoyancy at PP; pcmin.m takes zero buoyancy at PP
-    PMA=(PP+P[jmin])
-    PFAC=constants.RD*(TVRDIF_PP+TVRDIF[jmin])*(PP-P[jmin])/PMA
-    PA0=max([PFAC,0.0])
-    NA0=-min([PFAC,0.0])
+        layer = constants.RD * (b_lower + b_upper) * pressure_drop / pressure_sum
+        if j == jmin:
+            PA0 = max([layer, 0.0])
+            NA0 = -min([layer, 0.0])
+        else:
+            PA += max([layer, 0.0])
+            NA -= min([layer, 0.0])
+        p_lower, b_lower, t_lower = P[j], b_upper, T[j]
 
-    #
-    #   ***  Find the level of neutral buoyancy, INB, with the maximum buoyancy work  ***
-    #
-    # A candidate INB is a buoyant level at or above JMIN whose next level is not buoyant,
-    # or the top of the profile. NOTE: pcmin.m takes the highest candidate and clamps at zero
-    CAPED=0
-    TOB=np.nan
-    LNB=np.nan
-
-    # candidate: the parcel is buoyant at PP and no longer buoyant at JMIN
-    if (TVRDIF_PP > 0) and (TVRDIF[jmin] <= 0):
-        PINB=(P[jmin]*TVRDIF_PP-PP*TVRDIF[jmin])/(TVRDIF_PP-TVRDIF[jmin])
-        W=constants.RD*TVRDIF_PP*(PP-PINB)/(PP+PINB)
-        if (W > CAPED):
-            CAPED=W
-            TOB=T[jmin]+(PINB-P[jmin])/DP*(T_BELOW-T[jmin])
-            LNB=PINB
-
-    for INB in range(jmin, nlvl, 1):
-
-        #
-        #   ***  Find positive and negative areas  ***
-        #                  via E94, EQN. 6.3.6)
-        #
-        if (INB > jmin):
-            PFAC=constants.RD*(TVRDIF[INB]+TVRDIF[INB-1])*(P[INB-1]-P[INB])/(P[INB]+P[INB-1])
-            PA=PA+max([PFAC,0.0])
-            NA=NA-min([PFAC,0.0])
-
-        # CHECK: Is this level a candidate?
-        if (TVRDIF[INB] > 0) and ((INB == nlvl-1) or (TVRDIF[INB+1] <= 0)):
-
-            #
-            #   ***   Find residual positive area above INB and TO  ***
-            #         and finalize estimate of LNB and its temperature
-            #
-            PAT=0.0
-            TOBC=T[INB]
-            LNBC=P[INB]
-            if (INB < nlvl-1):
-                PINB=(P[INB+1]*TVRDIF[INB]-P[INB]*TVRDIF[INB+1])/(TVRDIF[INB]-TVRDIF[INB+1])
-                LNBC=PINB
-                PAT=constants.RD*TVRDIF[INB]*(P[INB]-PINB)/(P[INB]+PINB)
-                TOBC=(T[INB]*(PINB-P[INB+1])+T[INB+1]*(P[INB]-PINB))/(P[INB]-P[INB+1])
-
-            #
-            #   ***   Find the buoyancy work up to this candidate  ***
-            #
-            W=(PA+PA0)+PAT-(NA+NA0)
-            # keep the candidate with the maximum work
-            if (W > CAPED):
-                CAPED=W
-                TOB=TOBC
-                LNB=LNBC
+    # A parcel still buoyant at the retained top can attain its maximum there.
+    if b_lower > 0:
+        peak = (PA + PA0) - (NA + NA0)
+        if peak > CAPED:
+            CAPED, TOB, LNB = peak, t_lower, p_lower
 
     # With no positive-work candidate, TOB and LNB retain their missing values.
     IFLAG = 1 if CAPED > 0 else 4
