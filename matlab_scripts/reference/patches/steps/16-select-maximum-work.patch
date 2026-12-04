@@ -1,0 +1,44 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -40,9 +40,9 @@
+ %
+ %           TO is the outflow temperature (K)
+ %
+-%	    LNB is the level of neutral bouyancy where the outflow temperature
+-%		is found (hPa), i.e. where buoyancy is actually equal to zero under the 
+-%		condition of an air parcel that is saturated at sea level pressure
++%           LNB is the outflow pressure (hPa) of the saturated parcel.
++%           Its maximum positive work occurs at a buoyancy crossing or
++%           at the retained top if the parcel is still buoyant there.
+ %
+ %           IFL is 1 on success. A pressure failure returns 2. Parcel
+ %           failures propagate their status, including 3 for missing data.
+@@ -354,10 +354,12 @@
+             fraction = B_LOWER / (B_LOWER - B_UPPER);
+             PINB = P(J) + (1 - fraction) * (P_LOWER - P(J));
+             peak = WORK + RD * B_LOWER * (P_LOWER - PINB) / (P_LOWER + PINB);
+-            CAPED = ordered_max(peak, 0);
+-            LNB = PINB;
+-            TOB = T_LOWER + fraction * (T(J) - T_LOWER);
+-            IFLAG = 1;
++            if peak > CAPED
++                CAPED = peak;
++                LNB = PINB;
++                TOB = T_LOWER + fraction * (T(J) - T_LOWER);
++                IFLAG = 1;
++            end
+         end
+ 
+         WORK = WORK + RD * (B_LOWER + B_UPPER) * (P_LOWER - P(J)) / (P_LOWER + P(J));
+@@ -367,8 +369,8 @@
+     end
+ 
+     % A buoyant top has no overlying level to bracket a crossing.
+-    if B_LOWER > 0
+-        CAPED = ordered_max(WORK, 0);
++    if B_LOWER > 0 && WORK > CAPED
++        CAPED = WORK;
+         LNB = P_LOWER;
+         TOB = T_LOWER;
+         IFLAG = 1;

@@ -32,6 +32,7 @@ expected = [
     855.178565324025  96.641829650860  175.15   60
     854.353505776069  96.753437191967  175.15   60
     854.353505776069  96.753437191967  175.15   60
+    854.353505776069  96.753437191967  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -138,6 +139,23 @@ if stage >= 12
             assert(w > 0 && isfinite(to));
             assert(lnb < 1000*exp(-(zero-0.05)) && lnb > 1000*exp(-(zero+0.05)));
         end
+    end
+end
+
+if stage >= 12
+    % The upper buoyant pocket is reached through enough negative work to
+    % cancel its gain. The lower peak wins whenever it exists (patch 16).
+    [w, to, lnb, flag] = dry_parcel([4 4 -8 2 -2]);
+    [w2, to2, lnb2, flag2] = dry_parcel([-8 -8 -2 2 -2]);
+    if stage < 16
+        assert([w flag w2 flag2], [0 1 0 1]);
+        assert([to lnb], [to2 lnb2], 1e-9);
+        assert(lnb < 1000*exp(-0.3) && lnb > 1000*exp(-0.4));
+    else
+        assert(flag, 1);
+        assert(w > 0 && isfinite(to));
+        assert(lnb < 1000*exp(-0.1) && lnb > 1000*exp(-0.2));
+        assert([w2 to2 lnb2 flag2], [0 NaN NaN 4]);
     end
 end
 

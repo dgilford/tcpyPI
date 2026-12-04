@@ -29,4 +29,4 @@ for patch in "$reference"/patches/steps/*.patch; do
     fi
     check_stage
 done
-[ "$stage" -eq 15 ] || { echo "Expected 15 patches, found $stage" >&2; exit 1; }
+[ "$stage" -eq 16 ] || { echo "Expected 16 patches, found $stage" >&2; exit 1; }
