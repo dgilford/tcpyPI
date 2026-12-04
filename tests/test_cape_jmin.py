@@ -2,7 +2,7 @@
 
 JMIN must be the lowest profile level at or above the parcel level (Luke Davis
 1/7/2017 fix, pcmin.m since 7/26/2017). The level just below the parcel sets
-the environment at the parcel pressure (interpolated linearly in pressure up
+the environment at the parcel pressure (interpolated linearly in log pressure up
 to JMIN). Profile levels beneath that one must not influence CAPE, the LNB, or
 the outflow temperature.
 """
@@ -66,14 +66,13 @@ def test_level_just_below_parcel_sets_environment_at_parcel(PP):
     assert cape(TP, RP, PP, T_pert, R, P)[0] < cape(TP, RP, PP, T, R, P)[0]
 
 
-def test_parcel_at_lowest_level_unchanged():
-    # PP == P[0] (e.g. environmental CAPE) gives JMIN = 0: must reproduce the
-    # pre-fix (v1.4) values exactly
+def test_parcel_at_lowest_level():
+    # PP == P[0] (e.g. environmental CAPE) gives JMIN = 0.
     _, _, P, T, R = _profile_si()
     out = cape(T[0], R[0], P[0], T, R, P)
     assert out[3] == 1
     np.testing.assert_allclose(
-        out[:3], (54.22338721577129, 277.94160236005564, 596.5267060009274), rtol=1e-12
+        out[:3], (54.24294723121535, 277.94160236005564, 596.3843449765814), rtol=1e-12
     )
 
 

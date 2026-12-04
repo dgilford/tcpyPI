@@ -65,6 +65,9 @@ Revision History:
       the PI iteration can lock into a period-2 cycle (IFL=2).
     - cape(): IFLAG=4 is also returned when no candidate has positive work. pcmin.m reports
       zero CAPE with TOB and LNB at the highest buoyant level (IFLAG=1).
+  Revised 12/3/2026 (log-pressure CAPE):
+    - cape(): interpolate the launch environment and buoyancy crossings in log pressure.
+      Integrate each whole or partial layer with its exact log-pressure depth.
   Revised 12/4/2026:
     - pi(): removed the outflow_source argument. The saturated parcel (CAPE*) supplies TO and OTL.
 """
@@ -134,6 +137,8 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         - CAPED : float
             Convective available potential energy (J/kg): the maximum
             buoyancy work over the candidate levels of neutral buoyancy.
+            Work integrates the parcel minus environment density temperature,
+            piecewise linear in log pressure from the parcel to each candidate.
         - TOB : float
             Temperature at level of neutral buoyancy (K).
         - LNB : float
@@ -308,102 +313,46 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #
     #   ***  Find the buoyancy of the parcel at its own pressure, PP  ***
     #
-    # The environment at PP is interpolated linearly in pressure between the level
-    # below the parcel and JMIN (held at its JMIN value if there is no level below)
+    # Interpolate both environmental temperatures with the same log-pressure weight.
+    # Below the lowest retained level, hold its environment constant.
     TV_J=utilities.Trho(T[jmin],R[jmin],R[jmin])
+    TV_PP=TV_J
+    t_lower = T[jmin]
     if (jmin > 0):
-        DP=P[jmin-1]-P[jmin]
-        A=(PP-P[jmin])/DP
-        TV_PP=TV_J+A*(utilities.Trho(T[jmin-1],R[jmin-1],R[jmin-1])-TV_J)
-        T_BELOW=T[jmin-1]
-    else:
-        DP=1.0
-        TV_PP=TV_J
-        T_BELOW=T[jmin]
-    TVRDIF_PP=utilities.Trho(TP,RP,RP)-TV_PP
+        weight = np.log(PP / P[jmin]) / np.log(P[jmin - 1] / P[jmin])
+        tv_below = utilities.Trho(T[jmin - 1], R[jmin - 1], R[jmin - 1])
+        TV_PP += weight * (tv_below - TV_J)
+        t_lower += weight * (T[jmin - 1] - T[jmin])
 
-    #
-    #  ***  Begin loop to find Positive areas (PA) and Negative areas (NA) ***
-    #                  ***  and CAPE from reversible ascent ***
-    NA=0.0
-    PA=0.0
+    # Signed work from launch to the lower end of each layer (J/kg).
+    p_lower = PP
+    b_lower = utilities.Trho(TP, RP, RP) - TV_PP
+    work = 0.0
+    CAPED = 0
+    TOB = np.nan
+    LNB = np.nan
+    for j in range(jmin, nlvl):
+        b_upper = TVRDIF[j]
+        depth = np.log(p_lower / P[j])
+        if b_lower > 0 and b_upper <= 0:
+            # Work peaks at the buoyancy zero, a fraction of this layer's depth.
+            fraction = b_lower / (b_lower - b_upper)
+            peak = work + 0.5 * constants.RD * depth * fraction * b_lower
+            if peak > CAPED:
+                CAPED = peak
+                LNB = P[j] * np.exp((1.0 - fraction) * depth)
+                TOB = t_lower + fraction * (T[j] - t_lower)
 
-    #
-    #   ***   Find area between parcel pressure and first level above it ***
-    #
-    # NOTE: a trapezoid from the buoyancy at PP; pcmin.m takes zero buoyancy at PP
-    PMA=(PP+P[jmin])
-    PFAC=constants.RD*(TVRDIF_PP+TVRDIF[jmin])*(PP-P[jmin])/PMA
-    PA0=max([PFAC,0.0])
-    NA0=-min([PFAC,0.0])
+        work += 0.5 * constants.RD * depth * (b_lower + b_upper)
+        p_lower, b_lower, t_lower = P[j], b_upper, T[j]
 
-    #
-    #   ***  Find the level of neutral buoyancy, INB, with the maximum buoyancy work  ***
-    #
-    # A candidate INB is a buoyant level at or above JMIN whose next level is not buoyant,
-    # or the top of the profile. NOTE: pcmin.m takes the highest candidate and clamps at zero
-    CAPED=0.0
-    TOB=np.nan
-    LNB=np.nan
+    # A parcel still buoyant at the retained top can attain its maximum there.
+    if b_lower > 0 and work > CAPED:
+        CAPED, TOB, LNB = work, t_lower, p_lower
 
-    # candidate: the parcel is buoyant at PP and no longer buoyant at JMIN
-    if (TVRDIF_PP > 0) and (TVRDIF[jmin] <= 0):
-        PINB=(P[jmin]*TVRDIF_PP-PP*TVRDIF[jmin])/(TVRDIF_PP-TVRDIF[jmin])
-        W=constants.RD*TVRDIF_PP*(PP-PINB)/(PP+PINB)
-        if (W > CAPED):
-            CAPED=W
-            TOB=T[jmin]+(PINB-P[jmin])/DP*(T_BELOW-T[jmin])
-            LNB=PINB
-
-    for INB in range(jmin, nlvl, 1):
-
-        #
-        #   ***  Find positive and negative areas  ***
-        #                  via E94, EQN. 6.3.6)
-        #
-        if (INB > jmin):
-            PFAC=constants.RD*(TVRDIF[INB]+TVRDIF[INB-1])*(P[INB-1]-P[INB])/(P[INB]+P[INB-1])
-            PA=PA+max([PFAC,0.0])
-            NA=NA-min([PFAC,0.0])
-
-        # CHECK: Is this level a candidate?
-        if (TVRDIF[INB] > 0) and ((INB == nlvl-1) or (TVRDIF[INB+1] <= 0)):
-
-            #
-            #   ***   Find residual positive area above INB and TO  ***
-            #         and finalize estimate of LNB and its temperature
-            #
-            PAT=0.0
-            TOBC=T[INB]
-            LNBC=P[INB]
-            if (INB < nlvl-1):
-                PINB=(P[INB+1]*TVRDIF[INB]-P[INB]*TVRDIF[INB+1])/(TVRDIF[INB]-TVRDIF[INB+1])
-                LNBC=PINB
-                PAT=constants.RD*TVRDIF[INB]*(P[INB]-PINB)/(P[INB]+PINB)
-                TOBC=(T[INB]*(PINB-P[INB+1])+T[INB+1]*(P[INB]-PINB))/(P[INB]-P[INB+1])
-
-            #
-            #   ***   Find the buoyancy work up to this candidate  ***
-            #
-            W=(PA+PA0)+PAT-(NA+NA0)
-            # keep the candidate with the maximum work
-            if (W > CAPED):
-                CAPED=W
-                TOB=TOBC
-                LNB=LNBC
-
-    # CHECK: Does any candidate have positive work? If not, return zero CAPE (IFLAG=4)
-    if (CAPED <= 0):
-        CAPED=0
-        TOB=np.nan
-        LNB=np.nan
-        IFLAG=4
-        return(CAPED,TOB,LNB,IFLAG)
-
-    # set the flag to OK if procedure reached this point
-    IFLAG=1
-    # Return the calculated outputs to the above program level
-    return(CAPED,TOB,LNB,IFLAG)
+    # With no positive-work candidate, TOB and LNB retain their missing values.
+    IFLAG = 1 if CAPED > 0 else 4
+    return CAPED, TOB, LNB, IFLAG
 
 
 @njit()
@@ -835,11 +784,11 @@ def pi(
         >>> R = level_data[:, 2]
         >>> VMAX, PMIN, IFL, TO, OTL = pi(SSTC, MSL, P, TC, R)
         >>> print(f"VMAX: {VMAX}\nPMIN: {PMIN}\nIFL: {IFL}\nTO: {TO}\nOTL: {OTL}")
-        VMAX: 82.1959...
-        PMIN: 902.4389...
+        VMAX: 82.4401...
+        PMIN: 901.6316...
         IFL: 1
-        TO: 197.1137...
-        OTL: 85.1811...
+        TO: 197.1308...
+        OTL: 83.7614...
 
     Exceptional cases:
         - SST is missing, e.g. over land
@@ -858,7 +807,7 @@ def pi(
 
         - Mixing ratios contain a nan
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
-            (82.1959..., 902.4389..., 1, 197.1137..., 85.1811...)
+            (82.4401..., 901.6316..., 1, 197.1308..., 83.7614...)
     """
     return _pi_numba(
         SSTC,

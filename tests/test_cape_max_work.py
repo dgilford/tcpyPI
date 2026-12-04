@@ -50,8 +50,8 @@ def test_cape_never_decreases_when_environment_cools():
     assert steps.max() < 5.0
 
     # the lower buoyant layer keeps its work and its LNB while it is the maximum
-    np.testing.assert_allclose(CAPED[0], 113.93927804514774, rtol=1e-12)
-    np.testing.assert_allclose(LNB[0], 739.9193275959369, rtol=1e-12)
+    np.testing.assert_allclose(CAPED[0], 113.95732047623314, rtol=1e-12)
+    np.testing.assert_allclose(LNB[0], 739.6398036093777, rtol=1e-12)
     assert CAPED[coolings <= 12.0].max() == CAPED[0]
     # and the LNB moves aloft only once the upper layer has more work
     assert CAPED[-1] > CAPED[0]
