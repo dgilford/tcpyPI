@@ -33,6 +33,7 @@ expected = [
     854.353505776069  96.753437191967  175.15   60
     854.353505776069  96.753437191967  175.15   60
     854.353505776069  96.753437191967  175.15   60
+    854.349267788693  96.742514688020  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -77,9 +78,11 @@ if stage >= 7
     assert(w, 0);
     if stage < 15
         assert([pm vm], [1010 0]);
-    else
+    elseif stage < 17
         % The boundary-layer parcel does a small amount of work near launch.
         assert([pm vm], [1009.999999973357 0], 1e-10);
+    else
+        assert([pm vm], [1009.999999973019 0], 1e-10);
     end
     if stage >= 12
         assert(all(isnan([to lnb pi_to pi_lnb])));
@@ -137,7 +140,12 @@ if stage >= 12
         else
             assert(flag, 1);
             assert(w > 0 && isfinite(to));
-            assert(lnb < 1000*exp(-(zero-0.05)) && lnb > 1000*exp(-(zero+0.05)));
+            if stage < 17
+                assert(lnb < 1000*exp(-(zero-0.05)) && lnb > 1000*exp(-(zero+0.05)));
+            else
+                % Both launch and outflow use the prescribed log-pressure coordinate.
+                assert(lnb, 1000*exp(-zero), 1e-9);
+            end
         end
     end
 end
