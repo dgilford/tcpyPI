@@ -332,12 +332,6 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     LNB = np.nan
     for j in range(jmin, nlvl):
         b_upper = TVRDIF[j]
-        if j == jmin:
-            pressure_drop = PP - P[j]
-            pressure_sum = PP + P[j]
-        else:
-            pressure_drop = P[j - 1] - P[j]
-            pressure_sum = P[j] + P[j - 1]
         if b_lower > 0 and b_upper <= 0:
             lnb = (P[j] * b_lower - p_lower * b_upper) / (b_lower - b_upper)
             residual = constants.RD * b_lower * (p_lower - lnb) / (p_lower + lnb)
@@ -348,9 +342,9 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
                 if j == jmin:
                     TOB = T[j] + (lnb - P[j]) / DP * (T_BELOW - T[j])
                 else:
-                    TOB = (t_lower * (lnb - P[j]) + T[j] * (p_lower - lnb)) / pressure_drop
+                    TOB = (t_lower * (lnb - P[j]) + T[j] * (p_lower - lnb)) / (p_lower - P[j])
 
-        layer = constants.RD * (b_lower + b_upper) * pressure_drop / pressure_sum
+        layer = constants.RD * (b_lower + b_upper) * (p_lower - P[j]) / (p_lower + P[j])
         if j == jmin:
             PA0 = max([layer, 0.0])
             NA0 = -min([layer, 0.0])
