@@ -318,15 +318,11 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         tv_below = utilities.Trho(T[jmin - 1], R[jmin - 1], R[jmin - 1])
         TV_PP += weight * (tv_below - TV_J)
         T_BELOW=T[jmin-1]
-    b_lower = utilities.Trho(TP, RP, RP) - TV_PP
-
-    # Keep launch and grid areas separate until the candidate work is evaluated.
-    PA0 = 0.0
-    NA0 = 0.0
-    PA = 0.0
-    NA = 0.0
+    # Signed work from launch to the lower end of each layer (J/kg).
     p_lower = PP
+    b_lower = utilities.Trho(TP, RP, RP) - TV_PP
     t_lower = T_BELOW
+    work = 0.0
     CAPED = 0
     TOB = np.nan
     LNB = np.nan
@@ -334,8 +330,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         b_upper = TVRDIF[j]
         if b_lower > 0 and b_upper <= 0:
             lnb = (P[j] * b_lower - p_lower * b_upper) / (b_lower - b_upper)
-            residual = constants.RD * b_lower * (p_lower - lnb) / (p_lower + lnb)
-            peak = (PA + PA0) + residual - (NA + NA0)
+            peak = work + constants.RD * b_lower * (p_lower - lnb) / (p_lower + lnb)
             if peak > CAPED:
                 CAPED = peak
                 LNB = lnb
@@ -344,20 +339,12 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
                 else:
                     TOB = (t_lower * (lnb - P[j]) + T[j] * (p_lower - lnb)) / (p_lower - P[j])
 
-        layer = constants.RD * (b_lower + b_upper) * (p_lower - P[j]) / (p_lower + P[j])
-        if j == jmin:
-            PA0 = max([layer, 0.0])
-            NA0 = -min([layer, 0.0])
-        else:
-            PA += max([layer, 0.0])
-            NA -= min([layer, 0.0])
+        work += constants.RD * (b_lower + b_upper) * (p_lower - P[j]) / (p_lower + P[j])
         p_lower, b_lower, t_lower = P[j], b_upper, T[j]
 
     # A parcel still buoyant at the retained top can attain its maximum there.
-    if b_lower > 0:
-        peak = (PA + PA0) - (NA + NA0)
-        if peak > CAPED:
-            CAPED, TOB, LNB = peak, t_lower, p_lower
+    if b_lower > 0 and work > CAPED:
+        CAPED, TOB, LNB = work, t_lower, p_lower
 
     # With no positive-work candidate, TOB and LNB retain their missing values.
     IFLAG = 1 if CAPED > 0 else 4
