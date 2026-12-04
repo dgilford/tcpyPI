@@ -17,17 +17,17 @@ The goals in developing and maintaining pyPI are to:
 If you have any questions, comments, or feedback, please [contact the developer](mailto:dgilford@climatecentral.org) or open an [Issue](https://github.com/dgilford/pyPI/issues) in the repository. A paper detailing pyPI is published [at Geoscientific Model Development](https://gmd.copernicus.org/articles/14/2351/2021/gmd-14-2351-2021.pdf).
 
 ## Citation
-pyPI was developed by [Daniel Gilford](https://github.com/dgilford) and has been archived on Zenodo:
+pyPI was developed by [Daniel Gilford](https://github.com/dgilford) and is archived on Zenodo. A machine-readable [`CITATION.cff`](CITATION.cff) is included.
 
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.3756005-1682D4.svg)](https://doi.org/10.5281/zenodo.3756005)
 
-If you use pyPI in your work, please include the citations:
+If you use pyPI in your work, please cite **both** the paper and the software. The Zenodo **concept DOI** below always resolves to the latest version (cite a specific version DOI if you need it, e.g. `10.5281/zenodo.24353059` for v1.5.0):
 
 > Gilford, D. M.: pyPI (v1.3): Tropical Cyclone Potential Intensity Calculations in Python, Geosci. Model Dev., 14, 2351–2369, https://doi.org/10.5194/gmd-14-2351-2021, 2021.
 
 and
 
-> Gilford, D. M. 2020: pyPI: Potential Intensity Calculations in Python, pyPI v1.3. Zenodo. http://doi.org/10.5281/zenodo.3985975
+> Gilford, D. M.: tcpyPI (pyPI): Tropical Cyclone Potential Intensity Calculations in Python. Zenodo. https://doi.org/10.5281/zenodo.3756005
 
 
 ## Full pyPI Description
