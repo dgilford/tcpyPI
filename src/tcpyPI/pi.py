@@ -309,15 +309,15 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     # The environment at PP is interpolated linearly in pressure between the level
     # below the parcel and JMIN (held at its JMIN value if there is no level below)
     TV_J=utilities.Trho(T[jmin],R[jmin],R[jmin])
+    TV_PP=TV_J
+    T_BELOW=T[jmin]
+    DP=1.0
     if (jmin > 0):
         DP=P[jmin-1]-P[jmin]
-        A=(PP-P[jmin])/DP
-        TV_PP=TV_J+A*(utilities.Trho(T[jmin-1],R[jmin-1],R[jmin-1])-TV_J)
+        weight = (PP - P[jmin]) / DP
+        tv_below = utilities.Trho(T[jmin - 1], R[jmin - 1], R[jmin - 1])
+        TV_PP += weight * (tv_below - TV_J)
         T_BELOW=T[jmin-1]
-    else:
-        DP=1.0
-        TV_PP=TV_J
-        T_BELOW=T[jmin]
     TVRDIF_PP=utilities.Trho(TP,RP,RP)-TV_PP
 
     #
