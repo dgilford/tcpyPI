@@ -1,7 +1,7 @@
 % Check both historical PI routines on soundings from the MERRA2 sample.
 references = fileparts(fileparts(mfilename('fullpath')));
 addpath(references);
-assert(strcmp(hash('sha256', fileread(fullfile(references, 'emanuel_2017_pcmin.m'))), ...
+assert(strcmp(hash('sha256', fileread(fullfile(references, 'pcmin_2017.m'))), ...
     'b1ad9f87d25d432ad4e2abd14682f130d7c09d4e750e3347e8dd99adce448940'));
 
 % Octave reads this NetCDF-4 file in longitude, latitude, pressure, month order.
@@ -17,13 +17,13 @@ for site = sites.'
               squeeze(sample.t(lon, lat, :, month)), squeeze(sample.q(lon, lat, :, month))};
 
     fprintf('Checking month %d, latitude %g, longitude %g\n', site);
-    [p, v, to, lnb, flag] = gilford_2016_pcmin(inputs{:});
+    [p, v, to, lnb, flag] = pcmin_2016(inputs{:});
     assert([p v to lnb], [sample.Pmin(i) sample.Vmax(i) sample.To(i) sample.LNB(i)], 1e-9);
     assert(flag, sample.PI_flag(i));
 
-    % Only Gilford's outputs are archived. Pin Emanuel's Atlantic result separately.
+    % The sample archives the 2016 outputs. Pin the 2017 Atlantic result separately.
     if isequal(site.', atlantic_mdr)
-        [p, v, to, flag] = emanuel_2017_pcmin(inputs{:});
+        [p, v, to, flag] = pcmin_2017(inputs{:});
         assert([p v to], [919.934950509407 74.141341864806 197.073864898414], 1e-9);
         assert(flag, 1);
     end

@@ -30,10 +30,10 @@ expected = [
     855.178565324025  96.641829650860  175.15   60
 ];
 if stage < 4
-    [pm, vm, to, flag] = emanuel_2017_pcmin(30, 1010, p, t, r);
+    [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
     lnb = NaN;
 else
-    [pm, vm, to, lnb, flag] = gilford_2016_pcmin(30, 1010, p, t, r);
+    [pm, vm, to, lnb, flag] = pcmin(30, 1010, p, t, r);
 end
 assert([pm vm to lnb], expected(stage+1, :), 1e-9);
 assert(flag, 1);
@@ -47,7 +47,7 @@ if ~isempty(release)
         900.203919456005  82.484545588136  197.166613554266  84.916932228672
         902.635827447016  82.171339998654  197.108013642698  85.209931786511
     ];
-    [pm, vm, to, lnb, flag] = gilford_2016_pcmin(30, 1010, [p(1:end-5) 70 50], ...
+    [pm, vm, to, lnb, flag] = pcmin(30, 1010, [p(1:end-5) 70 50], ...
         [t(1:end-5) -73 -64], [r(1:end-5) 0.002 0.002]);
     assert([pm vm to lnb], published(release, :), 1e-9);
     assert(flag, 1);
@@ -55,7 +55,7 @@ end
 
 if stage >= 7
     % All Python releases return missing physical outputs at the pressure floor.
-    [pm, vm, to, lnb, flag] = gilford_2016_pcmin(30, 350, p, t, r);
+    [pm, vm, to, lnb, flag] = pcmin(30, 350, p, t, r);
     assert(all(isnan([pm vm to lnb])));
     if stage < 11
         assert(flag, 0);
@@ -68,7 +68,7 @@ if stage >= 7
     t = 310 * ones(size(p));          % K
     r = 0.001 * ones(size(p));        % kg/kg
     [w, to, lnb, flag] = cape(300, 0.001, 990, t, r, p, 0);
-    [pm, vm, pi_to, pi_lnb, pi_flag] = gilford_2016_pcmin(6, 1010, p, t-273.15, 1000*r);
+    [pm, vm, pi_to, pi_lnb, pi_flag] = pcmin(6, 1010, p, t-273.15, 1000*r);
     assert(w, 0);
     assert([pm vm], [1010 0]);
     if stage == 12

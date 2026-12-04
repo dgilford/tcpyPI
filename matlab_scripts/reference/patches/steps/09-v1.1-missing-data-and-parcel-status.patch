@@ -1,6 +1,6 @@
-diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
---- a/gilford_2016_pcmin.m
-+++ b/gilford_2016_pcmin.m
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
 @@ -192,7 +192,7 @@
        if isempty(first)
            error('pc_min:noTemperature', 'No observed temperature in the sounding');

@@ -2,8 +2,9 @@
 \usepackage[margin=22mm,top=21mm,bottom=22mm,headheight=14pt]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern,amsmath,amssymb,booktabs,tabularx,array,xcolor,fancyhdr,graphicx}
-\pdfinfo{/Title (How the PI calculation changes from MATLAB to tcpyPI)
-  /Subject (The PI and CAPE patch sequence from Emanuel 2017 through Gilford and tcpyPI v1.0 to v1.5.0)}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={How the PI calculation changes from MATLAB to tcpyPI},
+  pdfsubject={The PI and CAPE patch sequence from the 2016 and 2017 MATLAB routines to tcpyPI v1.5.0}}
 \definecolor{ink}{HTML}{183C48}
 \definecolor{secondary}{HTML}{595959}
 \pagestyle{fancy}\fancyhf{}
@@ -20,20 +21,20 @@
   {\sffamily\bfseries #1\quad #2}\par\nobreak}{\par}
 \begin{document}
 \thispagestyle{plain}
-{\small\sffamily\color{ink}2 December 2026\par}
+{\small\sffamily\color{ink}4 December 2026\par}
 {\LARGE\bfseries\sffamily\color{ink}How the PI calculation changes from MATLAB to tcpyPI\par}
-{\large Emanuel 2017, Gilford 2015--16 and tcpyPI v1.0 through v1.5.0\par}
+{\large The 2016 and 2017 MATLAB routines and tcpyPI v1.0 through v1.5.0\par}
 \medskip{\color{ink}\hrule height 0.8pt}\medskip
 
-Twelve MATLAB/Octave patches trace the changes in potential intensity and parcel CAPE from Emanuel's 2017 routine to tcpyPI v1.5.0. In the graph, error flags and output conventions appear in grey.
+The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. Stage 04 matches \texttt{pcmin\_2016.m}, his routine with Daniel Gilford's documented 2015--16 modifications.
 
 \begin{center}
 \setlength{\unitlength}{1mm}
-\begin{picture}(137,111)
+\begin{picture}(141,111)
 \color{ink}\sffamily
 \newcommand{\versionbox}[2]{\put(0,#1){\framebox(81,6.5)[l]{\hspace{3mm}\small\bfseries #2}}}
 \newcommand{\patchline}[3][black]{\textcolor{#1}{\textbf{#2}\enspace #3}}
-\versionbox{104}{Emanuel 2017 \quad\texttt{emanuel\_2017\_pcmin.m}}
+\versionbox{104}{Emanuel 2017 \quad\texttt{pcmin\_2017.m}}
 \multiput(10,104)(0,-2){4}{\line(0,-1){1}}
 \put(10,97){\vector(0,-1){2.5}}
 \put(16,94.5){\makebox(125,9.5)[l]{\footnotesize\shortstack[l]{%
@@ -44,16 +45,16 @@ Twelve MATLAB/Octave patches trace the changes in potential intensity and parcel
 \patchline{02}{Lower the strict cutoff from $p>59$ to $p>50$ hPa}\\
 \patchline{03}{Relax the pressure tolerance from 0.2 to 0.5 hPa}\\
 \patchline[secondary]{04}{Return outflow pressure and match Gilford's early returns}}}}
-\versionbox{65}{Gilford 2015--16 \quad\texttt{gilford\_2016\_pcmin.m}}
+\versionbox{65}{Emanuel, modified by Gilford \quad\texttt{pcmin\_2016.m}}
 \put(10,65){\vector(0,-1){16.5}}
 \put(16,48.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
 \patchline{05}{Stop before the level nearest 50 hPa}\\
-\patchline{06}{Use $R_d/R_v$ in place of 0.622 for boundary-layer $\epsilon$}\\
+\patchline{06}{Evaluate boundary-layer $\epsilon$ as $R_d/R_v$ in place of the rounded literal 0.622}\\
 \patchline[secondary]{07}{Allow leading temperature gaps and adopt v1.0 failure returns}}}}
 \versionbox{42}{tcpyPI v1.0}
 \put(10,42){\vector(0,-1){11.5}}
 \put(16,30.5){\makebox(125,11.5)[l]{\footnotesize\shortstack[l]{%
-\patchline{08}{Use $R_d/R_v$ in place of 0.622 for saturated-parcel $\epsilon$}\\
+\patchline{08}{Evaluate saturated-parcel $\epsilon$ with the same quotient in place of 0.622}\\
 \patchline[secondary]{09}{Reject missing temperatures by default and change the no-outflow flag from 2 to 1}}}}
 \versionbox{24}{tcpyPI v1.3}
 \put(10,24){\vector(0,-1){16.5}}
@@ -65,21 +66,33 @@ Twelve MATLAB/Octave patches trace the changes in potential intensity and parcel
 \end{picture}
 \end{center}
 
-\begin{center}\small
-\begin{tabularx}{\linewidth}{@{}L{34mm}YYY@{}}
-\toprule Rule & Gilford 2015--16 & Emanuel 2017 & tcpyPI v1.5.0\\
+{\small Each milestone arrow orders calculation changes before flag and missing-data conventions (grey). This puts v1.3 (08) before v1.1 (09). Patches 08 and 09 can be interchanged, as can 10 and 11. Stages 07, 09 and 12 match v1.0, v1.3 and v1.5.0, respectively, under the defaults below.\par}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}L{38mm}YYY@{}}
+\toprule Rule & MATLAB 2016 & MATLAB 2017 & tcpyPI v1.5.0\\
 \midrule
 CAPE start index $J$ & First sounding level & First $p_j\le p_{\rm parcel}$ & First $p_j\le p_{\rm parcel}$\\
 Buoyancy needed for positive CAPE & A positive level above level 1 & A positive level above $J$ & A positive level above $J$\\
 Retained levels & $p_j>50$ hPa & $p_j>59$ hPa & Stop before the level nearest 50 hPa\\
 Pressure tolerance & 0.5 hPa & 0.2 hPa & 0.5 hPa\\
-Outer moisture ratio $\epsilon$ & 0.622 & 0.622 & $287.04/461.5$\\
+Boundary-layer $\epsilon$ & 0.622 & 0.622 & $\tfrac{287.04}{461.5}\approx 0.62197183$ (06)\\
+Saturated-launch $\epsilon$ & 0.622 & 0.622 & $\tfrac{287.04}{461.5}\approx 0.62197183$ (08)\\
 \bottomrule
-\end{tabularx}\end{center}
+\end{tabularx}\par}
 
-{\small The table uses default PI settings on a surface-first sounding. The pre-2015 node is reconstructed from the 2017 source.\par}
+{\small The table uses default PI settings on a surface-first sounding. In v1.0, only the boundary-layer calculation uses the quotient. Both values represent the water-vapor to dry-air molecular mass ratio $\epsilon=R_d/R_v$.\par}
+
+{\small \textbf{Pressure coefficient in both archives.}
+The pressure term is $R_d T_v\log(p_{\mathrm{msl}}/p_m)$.
+\href{https://gmd.copernicus.org/articles/14/2351/2021/gmd-14-2351-2021.pdf\#page=4}{Gilford (2021), \S3.1, Eq.~(3), footnote~2}, identifies the erroneous $c_p$ in Bister \& Emanuel (2002), Eq.~(4).
+Both MATLAB routines, including the 2016 benchmark, already evaluate \texttt{PNEW} as
+$p_{\mathrm{msl}}\exp[-\texttt{CAT}/(287.04\,\texttt{TVAV})]$, so the sequence contains no $c_p\to R_d$ patch.
+The pre-2015 stage is a reconstruction.\par}
 
 \newpage
+\setlength{\abovedisplayskip}{5pt}\setlength{\belowdisplayskip}{5pt}
+\setlength{\parskip}{3pt}
 \sect{Patch equations \enspace 01--06}
 
 Number sounding levels from the bottom, $P_1>P_2>\cdots$, in hPa. The parcel launches at $p_p$. Its buoyancy $b_j$ (\texttt{TVRDIF}) is its density temperature minus the environment's at $P_j$, in kelvin.
@@ -128,8 +141,8 @@ With no buoyant level above $J$, Gilford returns $p_o=0$. At SST $\le5\,^\circ$C
 Let $k=\min\arg\min_j|P_j-50|$. The retained indices change from $\{j:P_j>50\}$ to $\{j:j<k\}$. In a 60/40 hPa tie, $k$ is the 60 hPa level. Gilford retains it. Python drops it.
 \end{patch}
 
-\begin{patch}{06}{Boundary-layer moisture constant}
-Let $p_s$ be sea-level pressure, $p=\min(p_n,1000~\mathrm{hPa})$, and $r_1$ the lowest-level mixing ratio in kg/kg. Replace $\epsilon=0.622$ by $R_d/R_v=287.04/461.5$ in
+\begin{patch}{06}{Boundary-layer molecular mass ratio}
+The earlier code used the rounded literal 0.622 for $\epsilon=R_d/R_v$. The later code evaluates $287.04/461.5=0.62197183\ldots$, which rounds to 0.6220 at four significant figures. With sea-level pressure $p_s$, $p=\min(p_n,1000~\mathrm{hPa})$, and lowest-level mixing ratio $r_1$ (kg/kg), the affected terms are
 \[
  r_m=\frac{\epsilon r_1 p_s}{p(\epsilon+r_1)-r_1 p_s},\qquad
  T_\rho(T,r)=T\,\frac{1+r/\epsilon}{1+r}.
@@ -151,12 +164,12 @@ For launch mixing ratio $r_p<10^{-6}$ kg/kg or temperature $T_p<200$ K, v1.0 ret
 On pressure failure, $(p_{\min},V_{\max},f_{\rm PI})$ changes from $(p_s,0,0)$ to $(\mathrm{NaN},\mathrm{NaN},0)$. SST $\le5\,^\circ$C or $\min T_j\le100$ K also gives missing PI and flag 0. PI resets $f_{\rm PI}=1$ after ambient CAPE and copies subsequent parcel failures as $f_{\rm PI}=f_C$.
 \end{patch}
 
-\begin{patch}{08}{Saturated-parcel moisture constant}
-With launch pressure $p$ from patch 06 and saturation vapour pressure $e_s(T_s)$, the saturated parcel's launch mixing ratio changes from
+\begin{patch}{08}{Saturated-parcel molecular mass ratio}
+Patch 08 applies the same numerical refinement to the saturated parcel's launch mixing ratio. With launch pressure $p$ from patch 06 and saturation vapour pressure $e_s(T_s)$,
 \[
  r_*=\frac{0.622\, e_s(T_s)}{p-e_s(T_s)}
  \quad\longrightarrow\quad
- r_*=\frac{(R_d/R_v)\,e_s(T_s)}{p-e_s(T_s)} .
+ r_*=\frac{(287.04/461.5)\,e_s(T_s)}{p-e_s(T_s)} .
 \]
 This changes its CAPE and the sea-surface term in $\bar T_\rho$.
 \end{patch}

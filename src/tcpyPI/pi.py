@@ -68,6 +68,8 @@ Revision History:
   Revised 12/3/2026 (log-pressure CAPE):
     - cape(): interpolate the launch environment and buoyancy crossings in log pressure.
       Integrate each whole or partial layer with its exact log-pressure depth.
+  Revised 12/4/2026:
+    - pi(): removed the outflow_source argument. The saturated parcel (CAPE*) supplies TO and OTL.
 """
 # doctest: +ELLIPSIS
 
@@ -475,16 +477,8 @@ def _pi_numba(
     V_reduc=0.8,
     ptop=50,
     miss_handle=1,
-    outflow_source_flag=0,
 ):
-    """Internal Numba-compiled implementation for :func:`tcpyPI.pi`.
-
-    Notes
-    -----
-    `outflow_source_flag` selects how outflow (`TO`, `OTL`) is defined:
-    - 0: ``"cape_star"`` (default)
-    - 1: ``"cape_env"``
-    """
+    """Internal Numba-compiled implementation for :func:`tcpyPI.pi`."""
 
     # convert units
     SSTK=utilities.T_Ctok(SSTC) # SST in kelvin
@@ -555,13 +549,8 @@ def _pi_numba(
     PNEW=0.0     # initial condition from minimum pressure
     IFL=int(1)   # Default flag for CAPE calculation
 
-    TO_ENV=np.nan
-    OTL_ENV=np.nan
-    # lowest valid temperature, used in RAT when the outflow parcel has no LNB
+    # lowest valid temperature, used in RAT when the saturated parcel has no LNB
     T_NO_LNB=T[np.where(~np.isnan(T))[0][0]]
-    # does the environmental (ENV) or saturated (STAR) parcel lack an LNB?
-    ENV_NO_LNB=False
-    STAR_NO_LNB=False
 
     # loop until convergence or bail out
     while (np.abs(PNEW-PMOLD) > 0.5):
@@ -573,15 +562,10 @@ def _pi_numba(
         PP=min([PM,1000.0])
         # find the mixing ratio with the average of the lowest level pressure and MSL
         RP=constants.EPS*R[NK]*MSL/(PP*(constants.EPS+R[NK])-R[NK]*MSL)
-        CAPEM, TOB_ENV, LNB_ENV, IFLAG = cape(
-            TP,RP,PP,T,R,P,ascent_flag,ptop,miss_handle
-        )
-        ENV_NO_LNB = (IFLAG == 4)
+        CAPEM, _, _, IFLAG = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
         # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
         if (IFLAG != 1) and (IFLAG != 4):
             IFL=int(IFLAG)
-        TO_ENV=TOB_ENV
-        OTL_ENV=LNB_ENV
         
         #
         #  ***  Find saturation CAPE at radius of maximum winds    ***
@@ -590,23 +574,12 @@ def _pi_numba(
         TP=SSTK
         PP=min([PM,1000.0])
         RP=utilities.rv(ES0,PP)
-        result = cape(TP,RP,PP,T,R,P,ascent_flag,ptop,miss_handle)
-        CAPEMS, TOMS, LNBS, IFLAG = result
-        STAR_NO_LNB = (IFLAG == 4)
+        CAPEMS, TO, OTL, IFLAG = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
         # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
         if (IFLAG != 1) and (IFLAG != 4):
             IFL=int(IFLAG)
-        # Store the outflow temperature and level of neutral bouyancy at the outflow level (OTL)
-        TO=TOMS
-        OTL=LNBS
-        NO_LNB=STAR_NO_LNB
-        # Optionally use CAPEenv (final-iteration) outflow definition.
-        if outflow_source_flag == 1:
-            TO=TO_ENV
-            OTL=OTL_ENV
-            NO_LNB=ENV_NO_LNB
         # Calculate the proxy for TC efficiency (BE02, EQN. 1-3)
-        if NO_LNB:
+        if IFLAG == 4:
             # no LNB: use the lowest valid temperature to keep RAT finite
             RAT=SSTK/T_NO_LNB
         else:
@@ -666,18 +639,6 @@ def _pi_numba(
     FAC=max([0.0,(CAPEMS-CAPEM)])
     VMAX=V_reduc*np.sqrt(CKCD*RAT*FAC)
 
-    #
-    #   ***  cape_env outflow undefined (no LNB): return missing PI with IFL=4   ***
-    #   (unless VMAX/PMIN do not depend on TO: diss_flag=0 or CAPE*=0)
-    #
-    if (outflow_source_flag == 1) and ENV_NO_LNB:
-        if (diss_flag != 0) and (CAPEMS != 0):
-            VMAX=np.nan
-            PMIN=np.nan
-            # do not mask an earlier failure flag
-            if (IFL == 1):
-                IFL=4
-
     # Return the calculated outputs to the above program level
     return(VMAX,PMIN,IFL,TO,OTL)
 
@@ -694,14 +655,15 @@ def pi(
     V_reduc=0.8,
     ptop=50,
     miss_handle=1,
-    outflow_source="cape_star",
 ):
     r"""Calculate maximum potential intensity given environmental conditions.
 
-    function [VMAX,PMIN,IFL,TO,OTL] = pi(SSTC,MSL,P,TC,R,CKCD=0.9,ascent_flag=0,diss_flag=1,V_reduc=0.8,ptop=50,miss_handle=0,outflow_source="cape_star")
+    function [VMAX,PMIN,IFL,TO,OTL] = pi(SSTC,MSL,P,TC,R,CKCD=0.9,ascent_flag=0,diss_flag=1,V_reduc=0.8,ptop=50,miss_handle=1)
 
     This function calculates the maximum wind speed and minimum central pressure
     achievable in tropical cyclones, given a sounding and a sea surface temperature.
+    The parcel saturated at the sea surface temperature (CAPE*) determines the
+    outflow temperature and level.
 
     Thermodynamic and dynamic technical backgrounds (and calculations) are found in
     Bister and Emanuel (2002; BE02) and Emanuel's "Atmospheric Convection" (E94; 1994; ISBN: 978-0195066302).
@@ -757,18 +719,6 @@ def pi(
 
         NOTE: If any missing values are between the lowest valid level and `ptop`,
         outputs are set to missing with ``IFL=3`` regardless of `miss_handle`.
-    outflow_source : {"cape_star", "cape_env"}, default="cape_star"
-        Which CAPE calculation supplies the outflow temperature and level:
-
-        - ``"cape_star"``: use the saturated CAPE* calculation (parcel saturated at
-          SST) (default; matches BE02/pcmin behavior).
-        - ``"cape_env"``: use the environmental CAPE calculation (CAPEenv) from the
-          final convergence iteration (discussed in Gilford et al. 2021).
-          The outflow is undefined when the environmental parcel has no level of
-          neutral buoyancy (CAPEenv=0). Such columns return missing outputs with
-          ``IFL=4``, except where VMAX and PMIN do not depend on the outflow
-          (``diss_flag=0``, or CAPE*=0 so that VMAX=0), where only ``TO`` and
-          ``OTL`` are missing.
 
     Returns
     -------
@@ -787,9 +737,6 @@ def pi(
               unsuitable sounding or parcel)
             - ``2``: no convergence (PI iteration or CAPE routine)
             - ``3``: CAPE routine failed due to missing data
-            - ``4``: outflow undefined (``outflow_source="cape_env"`` only): the
-              environmental parcel has no level of neutral buoyancy and VMAX/PMIN
-              depend on the outflow temperature; all outputs are missing
         - TO : float
             Outflow temperature (K). Missing where the outflow parcel has no LNB (e.g. CAPE*=0).
         - OTL : float
@@ -862,15 +809,6 @@ def pi(
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
             (82.4401..., 901.6316..., 1, 197.1308..., 83.7614...)
     """
-    if outflow_source == "cape_star":
-        outflow_source_flag = 0
-    elif outflow_source == "cape_env":
-        outflow_source_flag = 1
-    else:
-        raise ValueError(
-            f"Invalid outflow_source={outflow_source!r}; expected 'cape_star' or 'cape_env'."
-        )
-
     return _pi_numba(
         SSTC,
         MSL,
@@ -883,5 +821,4 @@ def pi(
         V_reduc=V_reduc,
         ptop=ptop,
         miss_handle=miss_handle,
-        outflow_source_flag=outflow_source_flag,
     )

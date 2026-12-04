@@ -35,6 +35,7 @@ only-include = [
   "src",
   "README.md",
   "LICENSE",
+  "CITATION.cff",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -91,11 +92,11 @@ platforms = ["linux-64", "osx-64", "osx-arm64"]
 
 [tool.pixi.feature.octave.dependencies]
 # GNU Octave runs the original MATLAB potential-intensity code in matlab_scripts/
-# (e.g. gilford_2016_pcmin.m) without a MATLAB license.
+# (e.g. pcmin_2016.m) without a MATLAB license.
 octave = "*"
 
 [tool.pixi.feature.octave.tasks]
-# Run and validate the Gilford routine against the reference values in
+# Run and validate the 2016 routine against the reference values in
 # data/sample_data.nc.
 pc-min-octave = "octave-cli --no-history -qf matlab_scripts/reference/test_sample.m"
 pc-min-patches = "sh matlab_scripts/reference/test_patches.sh"

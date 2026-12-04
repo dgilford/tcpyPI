@@ -17,17 +17,17 @@ The goals in developing and maintaining pyPI are to:
 If you have any questions, comments, or feedback, please [contact the developer](mailto:dgilford@climatecentral.org) or open an [Issue](https://github.com/dgilford/pyPI/issues) in the repository. A paper detailing pyPI is published [at Geoscientific Model Development](https://gmd.copernicus.org/articles/14/2351/2021/gmd-14-2351-2021.pdf).
 
 ## Citation
-pyPI was developed by [Daniel Gilford](https://github.com/dgilford) and has been archived on Zenodo:
+pyPI was developed by [Daniel Gilford](https://github.com/dgilford) and is archived on Zenodo. A machine-readable [`CITATION.cff`](CITATION.cff) is included.
 
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.3756005-1682D4.svg)](https://doi.org/10.5281/zenodo.3756005)
 
-If you use pyPI in your work, please include the citations:
+If you use pyPI in your work, please cite **both** the paper and the software. The Zenodo **concept DOI** below always resolves to the latest version (cite a specific version DOI if you need it, e.g. `10.5281/zenodo.24353059` for v1.5.0):
 
 > Gilford, D. M.: pyPI (v1.3): Tropical Cyclone Potential Intensity Calculations in Python, Geosci. Model Dev., 14, 2351–2369, https://doi.org/10.5194/gmd-14-2351-2021, 2021.
 
 and
 
-> Gilford, D. M. 2020: pyPI: Potential Intensity Calculations in Python, pyPI v1.3. Zenodo. http://doi.org/10.5281/zenodo.3985975
+> Gilford, D. M.: tcpyPI (pyPI): Tropical Cyclone Potential Intensity Calculations in Python. Zenodo. https://doi.org/10.5281/zenodo.3756005
 
 
 ## Full pyPI Description
@@ -62,7 +62,7 @@ Dependency versions were originally handled by [Dependabot](https://dependabot.c
 
 ### Python Implementation of "pc_min" (BE02 PI Calculator)
 
-[pi.py](src/tcpyPI/pi.py) is the Python function which directly computes PI given atmospheric and ocean state variables (akin to the BE02 algorithm MATLAB implementation [gilford_2016_pcmin.m](matlab_scripts/gilford_2016_pcmin.m)). Given input vector columns of environmental atmospheric temperatures (T) and mixing ratios (R) on a pressure grid (P), sea surface temperatures (SST), and mean sea-level pressures (MSL), the algorithm outputs potential intensity, the outflow level, the outflow temperature, and the minimum central pressure, and a flag that shows the status of the completed PI calculation. pyPI is an improvement on pcmin in that it handles missing values depending on user input flags.
+[pi.py](src/tcpyPI/pi.py) is the Python function which directly computes PI given atmospheric and ocean state variables (akin to the BE02 algorithm MATLAB implementation [pcmin_2016.m](matlab_scripts/pcmin_2016.m)). Given input vector columns of environmental atmospheric temperatures (T) and mixing ratios (R) on a pressure grid (P), sea surface temperatures (SST), and mean sea-level pressures (MSL), the algorithm outputs potential intensity, the outflow level, the outflow temperature, and the minimum central pressure, and a flag that shows the status of the completed PI calculation. pyPI is an improvement on pcmin in that it handles missing values depending on user input flags.
 
 Users who want to apply the PI calculation to a set of local environmental conditions need only to download [pi.py](./src/tcpyPI/pi.py), organize their data appropriately, and call the function to return outputs, e.g.:
 ```
@@ -79,16 +79,18 @@ Users who want to apply the PI calculation to a set of local environmental condi
 - `V_reduc` (default `0.8`): reduction from gradient wind to 10 m wind speed.
 - `ptop` (default `50` hPa): top pressure bound; setting too high can bias outflow level/temperature.
 - `miss_handle` (default `1`): missing-profile handling; `1` returns missing on any NaNs.
-- `outflow_source` (default `"cape_star"`): how outflow level/temperature are defined:
-  - `"cape_star"`: outflow is the LNB (`OTL`) and temperature (`T0`) from the saturated CAPE* calculation (default; BE02/pcmin behavior).
-  - `"cape_env"`: outflow is the LNB and temperature from the environmental CAPE (CAPEenv) on the final convergence iteration (see Gilford et al. 2021 discussion). Where the environmental parcel has no level of neutral buoyancy, outputs are missing with `IFL=4` (v1.5+; shallow, lower-tropospheric outflows are common in the subtropics).
+
+Following BE02, outflow pressure (`OTL`) and temperature (`TO`) come from the level of neutral
+buoyancy of the parcel saturated at the sea surface temperature (CAPE\*). If you previously
+passed `outflow_source="cape_star"`, omit the argument to reproduce those results.
+The former `"cape_env"` diagnostic has been removed.
 
 Example:
 
 ```python
 from tcpyPI import pi
 
-vmax, pmin, ifl, t0, otl = pi(SSTC, MSL, P, TC, R, CKCD=0.9, diss_flag=1, outflow_source="cape_env")
+vmax, pmin, ifl, t0, otl = pi(SSTC, MSL, P, TC, R, CKCD=0.9, diss_flag=1)
 ```
 
 ### Log Decomposition (Wing et al. 2015)
@@ -131,7 +133,7 @@ and examine the outputs locally produced in [full_sample_output.nc](./data/full_
 * **[utilities.py](./src/tcpyPI/utilities.py)** - Set of functions used in the pyPI codebase
 * **[constants.py](./src/tcpyPI/constants.py)** - Set of meteorological constants used in the pyPI codebase
 * **[reference_calculations.m](./matlab_scripts/reference_calculations.m)** - Script used to generate sample BE02 MATLAB output data from original MERRA2 files monthly mean; included for posterity and transparency
-* **[gilford_2016_pcmin.m](./matlab_scripts/gilford_2016_pcmin.m)** - Original BE02 algorithm from MATLAB, adapted and used to produce analyses of Gilford et al. ([2017](https://journals.ametsoc.org/doi/abs/10.1175/JCLI-D-16-0827.1); [2019](https://journals.ametsoc.org/doi/10.1175/MWR-D-19-0021.1))
+* **[pcmin_2016.m](./matlab_scripts/pcmin_2016.m)** - Kerry Emanuel’s MATLAB routine with Daniel Gilford’s documented 2015–16 modifications, used in the analyses of Gilford et al. ([2017](https://journals.ametsoc.org/doi/abs/10.1175/JCLI-D-16-0827.1), [2019](https://journals.ametsoc.org/doi/10.1175/MWR-D-19-0021.1)).
 * **[clock_pypi.ipynb](./notebooks/clock_pypi.ipynb)** - Notebook estimating the time it takes to run pyPI on a laptop
 
 ## Author

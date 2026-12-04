@@ -131,7 +131,7 @@ ERA5_NONCONVERGENT = {
 }
 # fmt: on
 
-# (VMAX, PMIN, TO, OTL) with outflow_source="cape_star"
+# (VMAX, PMIN, TO, OTL) with saturated-parcel outflow
 ERA5_EXPECTED = {
     "central_pacific_1989": (57.44677022509286, 965.3927509898642, 197.3437710887222, 114.89949016089791),
     "south_pacific_1989": (65.12571872641152, 956.3404318855471, 198.04111008148433, 115.09038803745229),
