@@ -1,4 +1,5 @@
 # Preserve the CRLF bytes published by MIT on every checkout.
-matlab_scripts/emanuel_2017_pcmin.m -text
-# Unified diff hunks retain the MATLAB sources' native CRLF context.
-matlab_scripts/reference/patches/steps/*.patch -text -whitespace
+matlab_scripts/pcmin_2017.m -text
+# Replay uses LF and matches pcmin_2016.m after patch 04.
+matlab_scripts/pcmin_2016.m text eol=lf
+matlab_scripts/reference/patches/steps/*.patch text eol=lf -whitespace
