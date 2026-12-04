@@ -1,30 +1,34 @@
 diff --git a/pcmin.m b/pcmin.m
 --- a/pcmin.m
 +++ b/pcmin.m
-@@ -331,62 +331,40 @@
+@@ -331,46 +331,39 @@
       end
      end
  %
--%  ***  Begin loop to find NA, PA, and CAPE from reversible ascent ***
--%
--	NA=0.0;
--	PA=0.0;
--%
 -%   ***  Find maximum level of positive buoyancy, INB    ***
 -%
 -	INB=JMIN;
 -    for J=N:-1:(JMIN+1);
 -        if TVRDIF(J) > 0
 -            INB=max(INB,J);
+-        end
+-    end   
+-    if INB == JMIN
+-        TOB=NaN; LNB=NaN; IFLAG=4;
+-        return
+-    end    
+-%
+-%   ***   Accumulate signed buoyancy work from launch to the highest buoyant level   ***
 +%   ***   Accumulate signed buoyancy work from launch to each crossing   ***
-+%
-+    P_LOWER = PP;
-+    B_LOWER = 0;
+ %
+     P_LOWER = PP;
+     B_LOWER = 0;
 +    T_LOWER = T(JMIN);
-+    WORK = 0;
+     WORK = 0;
+-    for J = JMIN:INB
 +    TOB = NaN; LNB = NaN; IFLAG = 4;
 +    for J = JMIN:N
-+        B_UPPER = TVRDIF(J);
+         B_UPPER = TVRDIF(J);
 +        % Keep the highest crossing whose buoyant level lies above JMIN.
 +        if J > JMIN+1 && B_LOWER > 0 && B_UPPER <= 0
 +            fraction = B_LOWER / (B_LOWER - B_UPPER);
@@ -34,28 +38,13 @@ diff --git a/pcmin.m b/pcmin.m
 +            LNB = PINB;
 +            TOB = T_LOWER + fraction * (T(J) - T_LOWER);
 +            IFLAG = 1;
-         end
--    end   
--    if INB == JMIN
--        TOB=NaN; LNB=NaN; IFLAG=4;
--        return
--    end    
--%
--%   ***  Find positive and negative areas and CAPE  ***
--%
--    if INB > 1
--        for J=(JMIN+1):INB
--            PFAC=RD*(TVRDIF(J)+TVRDIF(J-1))*(P(J-1)-P(J))/(P(J)+P(J-1));
--            PA=PA+ordered_max(PFAC,0.0);
--            NA=NA-ordered_min(PFAC,0.0);
--        end    
--  
--%   ***   Find area between parcel pressure and first level above it ***
--%
--        PMA=(PP+P(JMIN)) ;
--        PFAC=RD*(PP-P(JMIN))/PMA;
--        PA=PA+PFAC*ordered_max(TVRDIF(JMIN),0.0);
--        NA=NA-PFAC*ordered_min(TVRDIF(JMIN),0.0);
++        end
++
+         WORK = WORK + RD * (B_LOWER + B_UPPER) * (P_LOWER - P(J)) / (P_LOWER + P(J));
+         P_LOWER = P(J);
+         B_LOWER = B_UPPER;
++        T_LOWER = T(J);
+     end
 -%
 -%   ***   Find residual positive area above INB and TO  ***
 -%
@@ -71,20 +60,7 @@ diff --git a/pcmin.m b/pcmin.m
 -         (P(INB)-P(INB+1));
 -       end
  
--%
--%   ***   Find CAPE  ***
--%            
--	 CAPED=PA+PAT-NA;
--	 CAPED=ordered_max(CAPED,0.0);
--    end
--%
--	return
-+        WORK = WORK + RD * (B_LOWER + B_UPPER) * (P_LOWER - P(J)) / (P_LOWER + P(J));
-+        P_LOWER = P(J);
-+        B_LOWER = B_UPPER;
-+        T_LOWER = T(J);
-+    end
-+
+-    CAPED = ordered_max(WORK + PAT, 0);
 +    % A buoyant top has no overlying level to bracket a crossing.
 +    if N > JMIN && B_LOWER > 0
 +        CAPED = ordered_max(WORK, 0);
@@ -92,7 +68,6 @@ diff --git a/pcmin.m b/pcmin.m
 +        TOB = T_LOWER;
 +        IFLAG = 1;
 +    end
-+    return
+     return
  
  % Preserve a missing first argument in the scalar clips, as Python does.
- function value = ordered_max(value, lower)

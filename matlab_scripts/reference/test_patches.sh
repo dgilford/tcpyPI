@@ -12,20 +12,30 @@ stage=0
 check_stage() {
     # Expose the local CAPE function to Octave without changing its body.
     sed -n '/^[[:space:]]*function \[CAPED,TOB,/,$p' pcmin.m > cape.m
-    octave-cli --no-history -qf "$reference/test_patches.m" "$stage"
+    octave-cli --no-history -qf "$reference/test_patches.m" "$1"
 }
 
-check_stage
-for patch in "$reference"/patches/steps/*.patch; do
+check_stage 00
+set -- "$reference"/patches/steps/*.patch
+while [ "$#" -gt 0 ]; do
     stage=$((stage + 1))
     number=$(printf '%02d' "$stage")
-    case ${patch##*/} in
-        "$number"-*) ;;
-        *) echo "Expected patch $number, found $patch" >&2; exit 1 ;;
+    # A split stage has two consecutive patches, each checked on its own.
+    case ${1##*/} in
+        "${number}a"-*)
+            git apply --whitespace=nowarn "$1"
+            check_stage "${number}a"
+            shift
+            number=${number}b ;;
     esac
-    git apply --whitespace=nowarn "$patch"
-    if [ "$stage" -eq 4 ]; then
+    case ${1-} in
+        */"$number"-*) ;;
+        *) echo "Expected patch $number, found ${1-end of series}" >&2; exit 1 ;;
+    esac
+    git apply --whitespace=nowarn "$1"
+    if [ "$number" = 04 ]; then
         cmp pcmin.m "$reference/../pcmin_2016.m"
     fi
-    check_stage
+    check_stage "$number"
+    shift
 done

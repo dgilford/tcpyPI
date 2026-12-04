@@ -1,6 +1,6 @@
 % Run by test_patches.sh in a directory containing a single patched routine.
 args = argv();
-stage = str2double(args{1});
+stage = sscanf(args{1}, '%d');   % 13a and 13b share the v1.5.0 reference row
 
 % tcpyPI's example (hPa, degC, g/kg) with a cold upper sounding. A level at
 % 55 hPa distinguishes the strict cutoffs. The 55/45 tie drops 55 in v1.0.
@@ -13,7 +13,7 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 
 % PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
-% rows pin the intermediate calculations, in patch order. Stage 13 retains the v1.5.0 method.
+% rows pin the intermediate calculations, in patch order.
 % Rows 14–18 come from the Python revisions a8c49f6, 28f146a, 6f70936,
 % ad631a8 and 9ad9a3e, respectively.
 expected = [
@@ -174,4 +174,4 @@ if stage >= 12
     end
 end
 
-fprintf('PI patch stage %02d passed\n', stage);
+fprintf('PI patch stage %s passed\n', args{1});
