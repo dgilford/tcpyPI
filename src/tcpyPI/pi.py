@@ -335,11 +335,10 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         if b_lower > 0 and b_upper <= 0:
             # Work peaks at the buoyancy zero, a fraction of this layer's depth.
             fraction = b_lower / (b_lower - b_upper)
-            lnb = P[j] * np.exp((1.0 - fraction) * depth)
             peak = work + 0.5 * constants.RD * depth * fraction * b_lower
             if peak > CAPED:
                 CAPED = peak
-                LNB = lnb
+                LNB = P[j] * np.exp((1.0 - fraction) * depth)
                 TOB = t_lower + fraction * (T[j] - t_lower)
 
         work += 0.5 * constants.RD * depth * (b_lower + b_upper)
