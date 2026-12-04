@@ -50,7 +50,7 @@ git init -q "$work"
 steps="$PWD/matlab_scripts/reference/patches/steps"
 ```
 
-All 18 patches act on a working file named `pcmin.m`. To replay the
+All patches act on a working file named `pcmin.m`. To replay the
 full sequence, start with an LF copy of the 2017 MIT source.
 
 ```sh
@@ -58,16 +58,16 @@ tr -d '\r' < matlab_scripts/pcmin_2017.m > "$work/pcmin.m"
 git -C "$work" apply --whitespace=nowarn "$steps"/*.patch
 ```
 
-After patch 04, `pcmin.m` matches `pcmin_2016.m`, so patches 05–18 can
-continue from that working file or start from `pcmin_2016.m`.
+After patch 04, `pcmin.m` matches `pcmin_2016.m`. To replay the remaining
+patches from the 2016 archive, start at patch 05.
 
 ```sh
 cp matlab_scripts/pcmin_2016.m "$work/pcmin.m"
 git -C "$work" apply --whitespace=nowarn \
-    "$steps"/0[5-9]-*.patch "$steps"/1[0-8]-*.patch
+    "$steps"/0[5-9]-*.patch "$steps"/[1-9][0-9]-*.patch
 ```
 
-To advance an existing stage-12 (v1.5.0) working copy, apply just the new series.
+To advance a v1.5.0 working copy (stage 12) to v1.6, apply patches 13–18.
 
 ```sh
 git -C "$work" apply --whitespace=nowarn "$steps"/1[3-8]-*.patch
