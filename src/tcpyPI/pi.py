@@ -70,6 +70,8 @@ Revision History:
       Integrate each whole or partial layer with its exact log-pressure depth.
   Revised 12/4/2026:
     - pi(): removed the outflow_source argument. The saturated parcel (CAPE*) supplies TO and OTL.
+    - cape(): retain sounding levels down to ptop (P >= ptop) instead of stopping before
+      argmin(|P - ptop|) (GitHub issue #98).
 """
 # doctest: +ELLIPSIS
 
@@ -188,7 +190,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
 
     # Populate new environmental profiles removing values above ptop and
     # find new number, N, of profile levels with which to calculate CAPE
-    N=np.argmin(np.abs(P-ptop))
+    N=np.sum(P>=ptop)
     
     P=P[first_lvl:N]
     T=T[first_lvl:N]
