@@ -31,6 +31,7 @@ expected = [
     855.178565324025  96.641829650860  175.15   60
     855.178565324025  96.641829650860  175.15   60
     854.353505776069  96.753437191967  175.15   60
+    854.353505776069  96.753437191967  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -73,7 +74,12 @@ if stage >= 7
     [w, to, lnb, flag] = cape(300, 0.001, 990, t, r, p, 0);
     [pm, vm, pi_to, pi_lnb, pi_flag] = pcmin(6, 1010, p, t-273.15, 1000*r);
     assert(w, 0);
-    assert([pm vm], [1010 0]);
+    if stage < 15
+        assert([pm vm], [1010 0]);
+    else
+        % The boundary-layer parcel does a small amount of work near launch.
+        assert([pm vm], [1009.999999973357 0], 1e-10);
+    end
     if stage >= 12
         assert(all(isnan([to lnb pi_to pi_lnb])));
         assert([flag pi_flag], [4 1]);
@@ -105,4 +111,34 @@ if stage >= 7
         assert([w to lnb flag], [0 310 0 2]);
     end
 end
+
+% Prescribe buoyancy (density-temperature difference in K) along a dry ascent
+% at x = log(PP/P). Sounding levels bracket the launch at x = 0.
+function [w, to, lnb, flag] = dry_parcel(b)
+    x = (0:numel(b)-1) * 0.1;
+    tp = 300; rp = 1e-5; pp = 1000;
+    p = pp * exp(-x);
+    t = tp * (p/pp).^(287.04/1005.7) - b * (1+rp)/(1+rp/(287.04/461.5));
+    p(1) = pp * exp(x(2));
+    t(1) = 2*t(1) - t(2);   % extend the environment linearly through launch
+    p(end+1) = 50;           % excluded by the cutoff
+    t(end+1) = t(end);
+    [w, to, lnb, flag] = cape(tp, rp, pp, t, rp*ones(size(p)), p, 0);
+end
+
+if stage >= 12
+    % The two shallow crossings lie below and above JMIN, respectively.
+    for zero = [0.05 0.15]
+        x = (0:4) * 0.1;
+        [w, to, lnb, flag] = dry_parcel(4*(1-x/zero));
+        if stage < 15
+            assert([w to lnb flag], [0 NaN NaN 4]);
+        else
+            assert(flag, 1);
+            assert(w > 0 && isfinite(to));
+            assert(lnb < 1000*exp(-(zero-0.05)) && lnb > 1000*exp(-(zero+0.05)));
+        end
+    end
+end
+
 fprintf('PI patch stage %02d passed\n', stage);

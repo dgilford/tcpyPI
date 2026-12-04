@@ -1,0 +1,23 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -349,8 +349,8 @@
+     TOB = NaN; LNB = NaN; IFLAG = 4;
+     for J = JMIN:N
+         B_UPPER = TVRDIF(J);
+-        % Keep the highest crossing whose buoyant level lies above JMIN.
+-        if J > JMIN+1 && B_LOWER > 0 && B_UPPER <= 0
++        % Include crossings in the launch layer and immediately above JMIN.
++        if B_LOWER > 0 && B_UPPER <= 0
+             fraction = B_LOWER / (B_LOWER - B_UPPER);
+             PINB = P(J) + (1 - fraction) * (P_LOWER - P(J));
+             peak = WORK + RD * B_LOWER * (P_LOWER - PINB) / (P_LOWER + PINB);
+@@ -367,7 +367,7 @@
+     end
+ 
+     % A buoyant top has no overlying level to bracket a crossing.
+-    if N > JMIN && B_LOWER > 0
++    if B_LOWER > 0
+         CAPED = ordered_max(WORK, 0);
+         LNB = P_LOWER;
+         TOB = T_LOWER;
