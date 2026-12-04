@@ -8,6 +8,8 @@
 #
 
 # setup
+import importlib.util
+
 import xarray as xr
 
 # load in pyPI modules
@@ -18,6 +20,25 @@ from tcpyPI.utilities import pi_efficiency, pi_diseq_resid
 datdir='./data/'
 _FN=datdir+'sample_data.nc'
     
+
+def save_dataset(ds, fn):
+    """Save a dataset to a netCDF file with whichever backend is installed.
+
+    xarray writes netCDF with netCDF4 (or scipy) by default. If netCDF4 is not
+    installed but h5netcdf is, as in the pixi environments, h5netcdf is used.
+
+    Parameters
+    ----------
+    ds : xarray.Dataset
+        Dataset to save.
+    fn : str
+        Path of the netCDF file to write.
+    """
+    engine = None
+    if importlib.util.find_spec("netCDF4") is None and importlib.util.find_spec("h5netcdf") is not None:
+        engine = "h5netcdf"
+    ds.to_netcdf(fn, engine=engine)
+
 
 def run_sample_dataset(fn, dim='p',CKCD=0.9,outflow_source="cape_star"):
     """Calculate potential intensity over the sample dataset with xarray.
@@ -173,7 +194,7 @@ if __name__ == "__main__":
     # Execute PI analysis over the whole dataset and save the output
     print('Beginning PI computations...')
     ds = run_sample_dataset(_FN)
-    ds.to_netcdf(datdir+'raw_sample_output.nc')
+    save_dataset(ds, datdir+'raw_sample_output.nc')
     print('...PI computation complete and saved\n')
     
     # Perform PI analyses over the whole dataset
@@ -182,7 +203,7 @@ if __name__ == "__main__":
     
     # merge the arrays and save the output
     ds3=ds.merge(ds2)
-    ds3.to_netcdf(datdir+'full_sample_output.nc')
+    save_dataset(ds3, datdir+'full_sample_output.nc')
     del ds, ds2
     print('...PI analyses complete and saved')
     print('pyPI sample run finished!')

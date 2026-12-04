@@ -15,6 +15,7 @@ spec.loader.exec_module(run_sample)
 # Now we can use run_sample's functions
 run_sample_dataset = run_sample.run_sample_dataset
 run_sample_analyses = run_sample.run_sample_analyses
+save_dataset = run_sample.save_dataset
 
 # Define paths to input and reference output files
 DATA_FILE = os.path.join("data", "sample_data.nc")
@@ -47,3 +48,11 @@ def test_run_sample_analyses():
         xr.testing.assert_allclose(
             ds_out[var], expected_ds[var], rtol=1e-13, atol=1e-9
         )
+
+
+def test_save_dataset_round_trip(tmp_path):
+    """Test that run_sample.py can write its outputs in this environment."""
+    ds = xr.open_dataset(EXPECTED_RAW_OUTPUT)[["vmax", "pmin", "ifl", "t0", "otl"]].load()
+    fn = str(tmp_path / "raw_sample_output.nc")
+    save_dataset(ds, fn)
+    xr.testing.assert_identical(xr.open_dataset(fn).load(), ds)
