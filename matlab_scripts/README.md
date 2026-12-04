@@ -64,13 +64,13 @@ patches from the 2016 archive, start at patch 05.
 ```sh
 cp matlab_scripts/pcmin_2016.m "$work/pcmin.m"
 git -C "$work" apply --whitespace=nowarn \
-    "$steps"/0[5-9]-*.patch "$steps"/[1-9][0-9]-*.patch
+    "$steps"/0[5-9]*.patch "$steps"/[1-9][0-9]*.patch
 ```
 
-To advance a v1.5.0 working copy (stage 12) to v1.6, apply patches 13–18.
+To advance a v1.5.0 working copy (stage 12) to v1.6, apply patches 13a through 18.
 
 ```sh
-git -C "$work" apply --whitespace=nowarn "$steps"/1[3-8]-*.patch
+git -C "$work" apply --whitespace=nowarn "$steps"/1[3-8]*.patch
 ```
 
 Stage 01 reconstructs the pre-2015 routine. Patch 04 adds outflow pressure.
@@ -80,7 +80,8 @@ use the 2016 output argument order.
 
 | Patch | Change since v1.5.0 |
 |---|---|
-| 13 | **Implementation refactor.** Accumulate signed work in ascent order. This preserves the v1.5.0 equations and outflow rule. Summation and interpolation can round differently. |
+| 13a | **Refactor.** Sum signed layer work from launch to the highest buoyant level found by the existing search. |
+| 13b | **Refactor.** Find crossings during the same ascent. Keep the highest eligible outflow, as in v1.5.0. |
 | 14 | Start the first trapezoid at the parcel’s buoyancy at launch. |
 | 15 | Admit outflow in the launch layer and immediately above the first sounding level at or above launch (JMIN). |
 | 16 | Select the candidate with the greatest positive work. With no positive-work candidate, return zero CAPE, missing outflow, and parcel flag 4. |

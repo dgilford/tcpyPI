@@ -65,7 +65,8 @@ The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. S
 \versionbox{1}{tcpyPI v1.5.0}
 \put(10,1){\vector(0,-1){20.5}}
 \put(16,-19.5){\makebox(125,20.5)[l]{\footnotesize\shortstack[l]{%
-\patchline[secondary]{13}{Refactor the CAPE scan to accumulate signed work in ascent order}\\
+\patchline[secondary]{13a}{Refactor the sum of layer work}\\
+\patchline[secondary]{13b}{Refactor the search for the highest outflow crossing}\\
 \patchline{14--15}{Use launch buoyancy and admit shallow crossings}\\
 \patchline{16}{Select the outflow with the greatest positive work}\\
 \patchline{17--18}{Interpolate and integrate in log pressure}}}}
@@ -73,7 +74,7 @@ The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. S
 \end{picture}
 \end{center}
 
-{\small Grey marks output and status conventions (04, 07, 09, 11, 12) and the implementation refactor (13). Patches 08 (v1.3) and 09 (v1.1) can be interchanged, as can 10 and 11. The table uses default PI settings on a surface-first sounding. Stage 18 corresponds to Python commit \href{https://github.com/dgilford/tcpyPI/commit/9ad9a3e61516f2bb955f674e7bdabed15089c059}{\texttt{9ad9a3e}}.\par}
+{\small Grey marks output and status conventions (04, 07, 09, 11, 12) and implementation refactors (13a, 13b). Patches 08 (v1.3) and 09 (v1.1) can be interchanged, as can 10 and 11. The table uses default PI settings on a surface-first sounding. Stage 18 corresponds to Python commit \href{https://github.com/dgilford/tcpyPI/commit/9ad9a3e61516f2bb955f674e7bdabed15089c059}{\texttt{9ad9a3e}}.\par}
 
 {\small
 \begin{tabularx}{\linewidth}{@{}L{38mm}YYY@{}}
@@ -209,31 +210,35 @@ $p_{\mathrm{msl}}\exp[-\texttt{CAT}/(287.04\,\texttt{TVAV})]$, so the sequence c
 The pre-2015 stage is a reconstruction.\par}
 
 \newpage
-\sect{Patch equations \enspace 13--18}
+\sect{Patch equations \enspace 13a--18}
 
 For a layer with lower and upper pressures $p_l\ge p_u$, write $b_l,b_u$ for
 parcel minus environmental density temperature (K). Let $W_l$ be the signed
 work (J/kg) accumulated from launch to $p_l$, with $W_l=0$ at launch.
 
-\begin{patch}[secondary]{13}{Refactor the CAPE scan to visit crossings in ascent order}
-Stage 12 first finds the highest buoyant level, then sums positive and negative
-work separately up to the outflow. Stage 13 accumulates signed work in one
-upward pass. At each eligible crossing
-($b_l>0$, $b_u\le0$), compute the fraction $f$ of the layer up to zero buoyancy,
-the crossing pressure $p_o$, and the work $W_o$ there.
+\begin{patch}[secondary]{13a}{Refactor the sum of layer work}
+The existing search finds the highest buoyant level strictly above $J$.
+From launch to that level, accumulate the signed work of each full layer in
+one running sum. The launch layer still starts with $b_l=0$.
 \[
- \Delta W=R_d(b_l+b_u)\frac{p_l-p_u}{p_l+p_u},\quad
+ W_u=W_l+\Delta W,\qquad \Delta W=R_d(b_l+b_u)\frac{p_l-p_u}{p_l+p_u}.
+\]
+The existing outflow interpolation then supplies the final partial layer.
+\end{patch}
+
+\begin{patch}[secondary]{13b}{Refactor the search for the highest outflow crossing}
+Visit each eligible crossing ($b_l>0$, $b_u\le0$, buoyant level above $J$)
+during the ascent. Compute its pressure $p_o$, temperature $T_o$ and work $W_o$
+using the fraction $f$ of the layer up to zero buoyancy.
+\[
  f=\frac{b_l}{b_l-b_u},\quad
  p_o=p_u+(1-f)(p_l-p_u),\quad
  W_o=W_l+R_d b_l\frac{p_l-p_o}{p_l+p_o}.
 \]
-Each full layer advances $W_l$ by $\Delta W$. As in v1.5.0, the highest
-eligible crossing (or a buoyant top) supplies the outflow, provided its
-buoyant level lies strictly above $J$. CAPE is its work clipped at zero.
-This exposes the work at each candidate for patch 16. The two scans agree in
-exact arithmetic. The new summation order and equivalent linear interpolation
-formulas can round differently. On the published sounding, Octave's outflow
-pressure rises by one unit in the last place ($1.42\times10^{-14}\,\mathrm{hPa}$).
+Each crossing replaces the previous one. A buoyant retained top above $J$
+also qualifies. The last candidate therefore gives the v1.5.0 outflow, with
+CAPE equal to its work clipped at zero. The refactors preserve the equations
+up to roundoff. Patch 16 changes which candidate wins.
 \end{patch}
 
 \begin{patch}{14}{Use the parcel's launch buoyancy}
@@ -244,7 +249,7 @@ temperature $D$ and air temperature $T$ at launch with the same weight $a$.
  X_p=X_J+a(X_{J-1}-X_J),\qquad X\in\{D,T\}.
 \]
 Below the first level, use its environment. In the first trapezoid of patch
-13, replace $b_l=0$ by $b_l=T_{\rho,\mathrm{parcel}}(p_p)-D_p$.
+13a, replace $b_l=0$ by $b_l=T_{\rho,\mathrm{parcel}}(p_p)-D_p$.
 \end{patch}
 
 \begin{patch}{15}{Admit shallow outflow}
@@ -266,8 +271,8 @@ The launch weight and crossing pressure become
  a=\frac{\log(p_p/P_J)}{\log(P_{J-1}/P_J)},\qquad
  h=\log(p_l/p_u),\qquad p_o=p_u\exp[(1-f)h].
 \]
-The same $f$ interpolates $T_o$ across the layer. The work still uses the
-pressure-ratio formulas in patch 13.
+The same $f$ interpolates $T_o$ across the layer. Patches 13a and 13b still
+supply the work formulas.
 \end{patch}
 
 \begin{patch}{18}{Integrate over the exact log-pressure depth}
