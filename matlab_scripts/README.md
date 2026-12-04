@@ -80,7 +80,7 @@ use the 2016 output argument order.
 
 | Patch | Change since v1.5.0 |
 |---|---|
-| 13 | Accumulate signed work in ascent order, retaining the v1.5.0 outflow rule. |
+| 13 | **Implementation refactor.** Accumulate signed work in ascent order. This preserves the v1.5.0 equations and outflow rule. Summation and interpolation can round differently. |
 | 14 | Start the first trapezoid at the parcel’s buoyancy at launch. |
 | 15 | Admit outflow in the launch layer and immediately above the first sounding level at or above launch (JMIN). |
 | 16 | Select the candidate with the greatest positive work. With no positive-work candidate, return zero CAPE, missing outflow, and parcel flag 4. |

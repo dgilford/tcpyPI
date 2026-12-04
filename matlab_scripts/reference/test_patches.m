@@ -13,7 +13,7 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 
 % PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
-% rows pin the intermediate calculations, in patch order. Stage 13 retains v1.5.0.
+% rows pin the intermediate calculations, in patch order. Stage 13 retains the v1.5.0 method.
 % Rows 14–18 come from the Python revisions a8c49f6, 28f146a, 6f70936,
 % ad631a8 and 9ad9a3e, respectively.
 expected = [

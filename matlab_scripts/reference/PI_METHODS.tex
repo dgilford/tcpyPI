@@ -17,8 +17,8 @@
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 \newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 \newcommand{\sect}[1]{{\Large\sffamily\bfseries\color{ink}#1\par}\smallskip}
-\newenvironment{patch}[2]{\par\addvspace{5pt}%
-  {\sffamily\bfseries #1\quad #2}\par\nobreak}{\par}
+\newenvironment{patch}[3][black]{\par\addvspace{5pt}\color{#1}%
+  {\sffamily\bfseries #2\quad #3}\par\nobreak}{\par}
 \begin{document}
 \thispagestyle{plain}
 {\small\sffamily\color{ink}4 December 2026\par}
@@ -65,7 +65,7 @@ The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. S
 \versionbox{1}{tcpyPI v1.5.0}
 \put(10,1){\vector(0,-1){20.5}}
 \put(16,-19.5){\makebox(125,20.5)[l]{\footnotesize\shortstack[l]{%
-\patchline{13}{Accumulate signed work in ascent order}\\
+\patchline[secondary]{13}{Refactor the CAPE scan to accumulate signed work in ascent order}\\
 \patchline{14--15}{Use launch buoyancy and admit shallow crossings}\\
 \patchline{16}{Select the outflow with the greatest positive work}\\
 \patchline{17--18}{Interpolate and integrate in log pressure}}}}
@@ -73,7 +73,7 @@ The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. S
 \end{picture}
 \end{center}
 
-{\small Grey entries denote flag and missing-data conventions. Patches 08 (v1.3) and 09 (v1.1) can be interchanged, as can 10 and 11. The table uses default PI settings on a surface-first sounding. Stage 18 corresponds to Python commit \href{https://github.com/dgilford/tcpyPI/commit/9ad9a3e61516f2bb955f674e7bdabed15089c059}{\texttt{9ad9a3e}}.\par}
+{\small Grey marks output and status conventions (04, 07, 09, 11, 12) and the implementation refactor (13). Patches 08 (v1.3) and 09 (v1.1) can be interchanged, as can 10 and 11. The table uses default PI settings on a surface-first sounding. Stage 18 corresponds to Python commit \href{https://github.com/dgilford/tcpyPI/commit/9ad9a3e61516f2bb955f674e7bdabed15089c059}{\texttt{9ad9a3e}}.\par}
 
 {\small
 \begin{tabularx}{\linewidth}{@{}L{38mm}YYY@{}}
@@ -215,20 +215,25 @@ For a layer with lower and upper pressures $p_l\ge p_u$, write $b_l,b_u$ for
 parcel minus environmental density temperature (K). Let $W_l$ be the signed
 work (J/kg) accumulated from launch to $p_l$, with $W_l=0$ at launch.
 
-\begin{patch}{13}{Scan all layers in ascent order}
-Accumulate the original layer work directly. At each eligible crossing
+\begin{patch}[secondary]{13}{Refactor the CAPE scan to visit crossings in ascent order}
+Stage 12 first finds the highest buoyant level, then sums positive and negative
+work separately up to the outflow. Stage 13 accumulates signed work in one
+upward pass. At each eligible crossing
 ($b_l>0$, $b_u\le0$), compute the fraction $f$ of the layer up to zero buoyancy,
 the crossing pressure $p_o$, and the work $W_o$ there.
 \[
  \Delta W=R_d(b_l+b_u)\frac{p_l-p_u}{p_l+p_u},\quad
  f=\frac{b_l}{b_l-b_u},\quad
- p_o=p_l+f(p_u-p_l),\quad
+ p_o=p_u+(1-f)(p_l-p_u),\quad
  W_o=W_l+R_d b_l\frac{p_l-p_o}{p_l+p_o}.
 \]
 Each full layer advances $W_l$ by $\Delta W$. As in v1.5.0, the highest
 eligible crossing (or a buoyant top) supplies the outflow, provided its
 buoyant level lies strictly above $J$. CAPE is its work clipped at zero.
-Changing the summation order can affect roundoff.
+This exposes the work at each candidate for patch 16. The two scans agree in
+exact arithmetic. The new summation order and equivalent linear interpolation
+formulas can round differently. On the published sounding, Octave's outflow
+pressure rises by one unit in the last place ($1.42\times10^{-14}\,\mathrm{hPa}$).
 \end{patch}
 
 \begin{patch}{14}{Use the parcel's launch buoyancy}
