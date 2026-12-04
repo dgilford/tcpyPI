@@ -30,59 +30,61 @@ The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. S
 
 \begin{center}
 \setlength{\unitlength}{1mm}
-\begin{picture}(141,138)(0,-27)
+\begin{picture}(141,134)(0,-23)
 \color{ink}\sffamily
-\newcommand{\versionbox}[2]{\put(0,#1){\framebox(81,6.5)[l]{\hspace{3mm}\small\bfseries #2}}}
+\newcommand{\versionbox}[2]{\put(0,#1){\framebox(81,6.2)[l]{\hspace{3mm}\small\bfseries #2}}}
 \newcommand{\patchline}[3][black]{\textcolor{#1}{\textbf{#2}\enspace #3}}
 \versionbox{104}{Emanuel 2017 \quad\texttt{pcmin\_2017.m}}
 \multiput(10,104)(0,-2){4}{\line(0,-1){1}}
-\put(10,97){\vector(0,-1){2.5}}
-\put(16,94.5){\makebox(125,9.5)[l]{\footnotesize\shortstack[l]{%
+\put(10,97){\vector(0,-1){2.2}}
+\put(16,94.8){\makebox(125,9.2)[l]{\footnotesize\shortstack[l]{%
 \patchline{01}{Undo Emanuel's 2017 parcel-level fix (backward)}}}}
-\versionbox{88}{Pre-2015 construction of \texttt{pcmin.m}}
-\put(10,88){\vector(0,-1){16.5}}
-\put(16,71.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
+\versionbox{88.6}{Pre-2015 construction of \texttt{pcmin.m}}
+\put(10,88.6){\vector(0,-1){15.2}}
+\put(16,73.4){\makebox(125,15.2)[l]{\footnotesize\shortstack[l]{%
 \patchline{02}{Lower the strict cutoff from $p>59$ to $p>50$ hPa}\\
 \patchline{03}{Relax the pressure tolerance from 0.2 to 0.5 hPa}\\
 \patchline[secondary]{04}{Return outflow pressure and match Gilford's early returns}}}}
-\versionbox{65}{Emanuel, modified by Gilford \quad\texttt{pcmin\_2016.m}}
-\put(10,65){\vector(0,-1){16.5}}
-\put(16,48.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
+\versionbox{67.2}{Emanuel, modified by Gilford \quad\texttt{pcmin\_2016.m}}
+\put(10,67.2){\vector(0,-1){15.2}}
+\put(16,52.0){\makebox(125,15.2)[l]{\footnotesize\shortstack[l]{%
 \patchline{05}{Stop before the level nearest 50 hPa}\\
 \patchline{06}{Evaluate boundary-layer $\epsilon$ as $R_d/R_v$ in place of the rounded literal 0.622}\\
 \patchline[secondary]{07}{Allow leading temperature gaps and adopt v1.0 failure returns}}}}
-\versionbox{42}{tcpyPI v1.0}
-\put(10,42){\vector(0,-1){11.5}}
-\put(16,30.5){\makebox(125,11.5)[l]{\footnotesize\shortstack[l]{%
+\versionbox{45.8}{tcpyPI v1.0}
+\put(10,45.8){\vector(0,-1){10.6}}
+\put(16,35.2){\makebox(125,10.6)[l]{\footnotesize\shortstack[l]{%
 \patchline{08}{Evaluate saturated-parcel $\epsilon$ with the same quotient in place of 0.622}\\
 \patchline[secondary]{09}{Reject missing temperatures by default and change the no-outflow flag from 2 to 1}}}}
-\versionbox{24}{tcpyPI v1.3}
-\put(10,24){\vector(0,-1){16.5}}
-\put(16,7.5){\makebox(125,16.5)[l]{\footnotesize\shortstack[l]{%
+\versionbox{29.0}{tcpyPI v1.3}
+\put(10,29.0){\vector(0,-1){15.2}}
+\put(16,13.8){\makebox(125,15.2)[l]{\footnotesize\shortstack[l]{%
 \patchline{10}{Reapply Emanuel's 2017 parcel-level fix}\\
 \patchline[secondary]{11}{Check upper temperatures and pressure order, and flag pressure failure as 2}\\
 \patchline[secondary]{12}{Return missing outflow and parcel flag 4 when no neutral level is defined}}}}
-\versionbox{1}{tcpyPI v1.5.0}
-\put(10,1){\vector(0,-1){20.5}}
-\put(16,-19.5){\makebox(125,20.5)[l]{\footnotesize\shortstack[l]{%
+\versionbox{7.6}{tcpyPI v1.5.0}
+\put(10,7.6){\vector(0,-1){23.4}}
+\put(16,-15.8){\makebox(125,23.4)[l]{\footnotesize\shortstack[l]{%
 \patchline[secondary]{13a}{Refactor the sum of layer work}\\
 \patchline[secondary]{13b}{Refactor the search for the highest outflow crossing}\\
 \patchline{14--15}{Use launch buoyancy and admit shallow crossings}\\
 \patchline{16}{Select the outflow with the greatest positive work}\\
-\patchline{17--18}{Interpolate and integrate in log pressure}}}}
-\versionbox{-26}{tcpyPI v1.6}
+\patchline{17--18}{Interpolate and integrate in log pressure}\\
+\patchline{19--20}{Retain $p\ge50$ hPa and conserve unsaturated entropy}}}}
+\versionbox{-22.0}{tcpyPI v1.6}
 \end{picture}
 \end{center}
 
-{\small Grey marks output and status conventions (04, 07, 09, 11, 12) and implementation refactors (13a, 13b). Patches 08 (v1.3) and 09 (v1.1) can be interchanged, as can 10 and 11. The table uses default PI settings on a surface-first sounding. Stage 18 corresponds to Python commit \href{https://github.com/dgilford/tcpyPI/commit/9ad9a3e61516f2bb955f674e7bdabed15089c059}{\texttt{9ad9a3e}}.\par}
+{\small Grey marks output and status conventions (04, 07, 09, 11, 12) and implementation refactors (13a, 13b). Patches 08 (v1.3) and 09 (v1.1) can be interchanged, as can 10 and 11. The table uses default PI settings on a surface-first sounding. Stage 20 corresponds to Python commit \href{https://github.com/dgilford/tcpyPI/commit/0ae479eefced4a1e14dd3a5911344461431a6f33}{\texttt{0ae479e}}.\par}
 
-{\small
-\begin{tabularx}{\linewidth}{@{}L{38mm}YYY@{}}
+{\footnotesize\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\linewidth}{@{}L{36mm}YYY@{}}
 \toprule Rule & MATLAB 2016 & MATLAB 2017 & tcpyPI v1.5.0 / v1.6\\
 \midrule
 CAPE start index $J$ & First sounding level & First $p_j\le p_{\rm parcel}$ & First $p_j\le p_{\rm parcel}$\\
 Buoyancy needed for positive CAPE & A positive level above level 1 & A positive level above $J$ & Positive above $J$ (v1.5.0). Positive work at a candidate (v1.6).\\
-Retained levels & $p_j>50$ hPa & $p_j>59$ hPa & Stop before the level nearest 50 hPa\\
+Retained levels & $p_j>50$ hPa & $p_j>59$ hPa & Before nearest 50 hPa (v1.5.0). $p_j\ge50$ hPa (v1.6).\\
+Unsaturated ascent & Dry Poisson to empirical LCL & Dry Poisson to empirical LCL & Dry Poisson to LCL (v1.5.0). Reversible entropy $S$ (v1.6).\\
 Pressure tolerance & 0.5 hPa & 0.2 hPa & 0.5 hPa\\
 Boundary-layer $\epsilon$ & 0.622 & 0.622 & $\tfrac{287.04}{461.5}\approx 0.62197183$ (06)\\
 Saturated-launch $\epsilon$ & 0.622 & 0.622 & $\tfrac{287.04}{461.5}\approx 0.62197183$ (08)\\
@@ -210,7 +212,7 @@ $p_{\mathrm{msl}}\exp[-\texttt{CAT}/(287.04\,\texttt{TVAV})]$, so the sequence c
 The pre-2015 stage is a reconstruction.\par}
 
 \newpage
-\sect{Patch equations \enspace 13a--18}
+\sect{Patch equations \enspace 13a--16}
 
 For a layer with lower and upper pressures $p_l\ge p_u$, write $b_l,b_u$ for
 parcel minus environmental density temperature (K). Let $W_l$ be the signed
@@ -265,6 +267,9 @@ retained top. Equal positive maxima keep the first one encountered on ascent.
 If no candidate exceeds zero, return $(0,\mathrm{NaN},\mathrm{NaN},4)$.
 \end{patch}
 
+\newpage
+\sect{Patch equations \enspace 17--20}
+
 \begin{patch}{17}{Interpolate in log pressure}
 The launch weight and crossing pressure become
 \[
@@ -281,9 +286,36 @@ a trapezoid and the positive part up to a crossing contributes a triangle.
 \[
  \Delta W=\tfrac12 R_d h(b_l+b_u),\qquad W_o=W_l+\tfrac12 R_d h f b_l .
 \]
+\end{patch}
+
+\begin{patch}{19}{Retain levels down to 50 hPa}
+With $k=\min\arg\min_j|P_j-50|$ from patch 05, the retained index set becomes inclusive at the cutoff:
+\[
+ \{j\ge m:j<k\}\quad\longrightarrow\quad\{j\ge m:P_j\ge50~\mathrm{hPa}\}.
+\]
+Levels at 50 hPa, the top of a sounding terminating before 50 hPa, and the
+upper valid level in a 60/40 or 55/45 hPa tie are now retained.
+\end{patch}
+
+\begin{patch}{20}{Conserve reversible entropy along unsaturated ascents}
+At $P_j=p_p$, set $(T_g,r_g)=(T_p,r_p)$. For $P_j<p_p$, let $e_j=r_p P_j/(\epsilon+r_p)$ and
+invert $e_s(T_{\mathrm{sat}}-273.15)=e_j$ via $\ell_j=\log(e_j/6.112)$:
+\[
+ T_{\mathrm{sat}}=273.15+\frac{243.5\,\ell_j}{17.67-\ell_j},\qquad
+ s_{\mathrm{sat}}(P_j)=(c_{pd}+r_p c_l)\log T_{\mathrm{sat}}-R_d\log(P_j-e_j)+\frac{L_v(T_{\mathrm{sat}})r_p}{T_{\mathrm{sat}}}.
+\]
+When parcel launch entropy satisfies $S\ge s_{\mathrm{sat}}(P_j)$, keep $r_g=r_p$ and solve
+$s_{\mathrm{unsat}}(T_g;P_j)=S$ by Newton's method starting from
+$\max\bigl[T_{\mathrm{sat}},T_p(P_j/p_p)^{(R_d+r_p R_v)/(c_{pd}+r_p c_{pv})}\bigr]$ to $|\Delta T|\le10^{-10}$ K, where
+\[
+ s_{\mathrm{unsat}}(T;P_j)=(c_{pd}+r_p c_l)\log T-R_d\log(P_j-e_j)+\frac{L_v(T)r_p}{T}
+ +r_p R_v\!\left(\frac{17.67\,(T-273.15)}{243.5+(T-273.15)}-\ell_j\right).
+\]
+When $S<s_{\mathrm{sat}}(P_j)$, the parcel is saturated ($r_g<r_p$) and uses the existing saturated solver.
+Both branches join continuously at $T_g=T_{\mathrm{sat}}$ with $r_g=r_p$.
 On the published example, $(p_{\min},V_{\max})$ moves from
 $(902.636\ \mathrm{hPa},82.171\ \mathrm{m/s})$ at stage 12 to
-$(901.632\ \mathrm{hPa},82.440\ \mathrm{m/s})$ at stage 18.
+$(901.633\ \mathrm{hPa},82.439\ \mathrm{m/s})$ at stage 20.
 The saturated parcel supplies PI outflow throughout the replay. The removal
 of Python's optional \texttt{cape\_env} selector requires no MATLAB step.
 \end{patch}
