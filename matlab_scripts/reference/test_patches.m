@@ -14,7 +14,8 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 % PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
 % rows pin the intermediate calculations, in patch order. Stage 13 retains v1.5.0.
-% Stage 14 matches the Python launch-layer change (a8c49f6).
+% Rows 14–18 come from the Python revisions a8c49f6, 28f146a, 6f70936,
+% ad631a8 and 9ad9a3e, respectively (v1.6 in preparation).
 expected = [
     854.665521508870  96.707171595552  175.15  NaN
     848.005484379165  97.557502745632  175.15  NaN
@@ -34,6 +35,7 @@ expected = [
     854.353505776069  96.753437191967  175.15   60
     854.353505776069  96.753437191967  175.15   60
     854.349267788693  96.742514688020  175.15   60
+    853.494478202224  96.958575175063  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -45,13 +47,14 @@ assert([pm vm to lnb], expected(stage+1, :), 1e-9);
 assert(flag, 1);
 
 % Restore the published example's upper levels. Its outflow falls between
-% pressure levels, so both interpolated outputs can be checked against the tags.
-release = find([7 9 12] == stage);
+% pressure levels, so both interpolated outputs can be checked against Python.
+release = find([7 9 12 18] == stage);
 if ~isempty(release)
     published = [
         900.186494054823  82.490084792092  197.167491942121  84.912540289397
         900.203919456005  82.484545588136  197.166613554266  84.916932228672
         902.635827447016  82.171339998654  197.108013642698  85.209931786511
+        901.631699561672  82.440115915192  197.130817178054  83.761464649668
     ];
     [pm, vm, to, lnb, flag] = pcmin(30, 1010, [p(1:end-5) 70 50], ...
         [t(1:end-5) -73 -64], [r(1:end-5) 0.002 0.002]);
@@ -145,6 +148,10 @@ if stage >= 12
             else
                 % Both launch and outflow use the prescribed log-pressure coordinate.
                 assert(lnb, 1000*exp(-zero), 1e-9);
+                if stage >= 18
+                    % Integral of b(x) = 4*(1-x/zero) from launch to its zero.
+                    assert(w, 0.5*287.04*4*zero, 1e-9);
+                end
             end
         end
     end
