@@ -340,7 +340,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #
     # A candidate INB is a buoyant level at or above JMIN whose next level is not buoyant,
     # or the top of the profile. NOTE: pcmin.m takes the highest candidate and clamps at zero
-    CAPED=0.0
+    CAPED=0
     TOB=np.nan
     LNB=np.nan
 
@@ -390,18 +390,9 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
                 TOB=TOBC
                 LNB=LNBC
 
-    # CHECK: Does any candidate have positive work? If not, return zero CAPE (IFLAG=4)
-    if (CAPED <= 0):
-        CAPED=0
-        TOB=np.nan
-        LNB=np.nan
-        IFLAG=4
-        return(CAPED,TOB,LNB,IFLAG)
-
-    # set the flag to OK if procedure reached this point
-    IFLAG=1
-    # Return the calculated outputs to the above program level
-    return(CAPED,TOB,LNB,IFLAG)
+    # With no positive-work candidate, TOB and LNB retain their missing values.
+    IFLAG = 1 if CAPED > 0 else 4
+    return CAPED, TOB, LNB, IFLAG
 
 
 @njit()
