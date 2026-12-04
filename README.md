@@ -134,7 +134,7 @@ and examine the outputs locally produced in [full_sample_output.nc](./data/full_
 * **[constants.py](./src/tcpyPI/constants.py)** - Set of meteorological constants used in the pyPI codebase
 * **[reference_calculations.m](./matlab_scripts/reference_calculations.m)** - Script used to generate sample BE02 MATLAB output data from original MERRA2 files monthly mean; included for posterity and transparency
 * **[pcmin_2016.m](./matlab_scripts/pcmin_2016.m)** - Kerry Emanuel’s MATLAB routine with Daniel Gilford’s documented 2015–16 modifications, used in the analyses of Gilford et al. ([2017](https://journals.ametsoc.org/doi/abs/10.1175/JCLI-D-16-0827.1), [2019](https://journals.ametsoc.org/doi/10.1175/MWR-D-19-0021.1)).
-* **[MATLAB patch series](./matlab_scripts/README.md#replay-the-pi-method-changes)** - Replay the PI and CAPE changes from Emanuel’s 2017 routine through the planned tcpyPI v1.6 release in Octave.
+* **[MATLAB patch series](./matlab_scripts/README.md#replay-the-pi-method-changes)** - Replay the PI and CAPE changes from Emanuel’s 2017 routine through tcpyPI v1.6 in Octave.
 * **[clock_pypi.ipynb](./notebooks/clock_pypi.ipynb)** - Notebook estimating the time it takes to run pyPI on a laptop
 
 ## Author

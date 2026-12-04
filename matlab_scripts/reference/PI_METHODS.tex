@@ -4,7 +4,7 @@
 \usepackage{lmodern,amsmath,amssymb,booktabs,tabularx,array,xcolor,fancyhdr,graphicx}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{pdftitle={How the PI calculation changes from MATLAB to tcpyPI},
-  pdfsubject={The PI and CAPE patch sequence from the 2016 and 2017 MATLAB routines to the planned tcpyPI v1.6}}
+  pdfsubject={The PI and CAPE patch sequence from the 2016 and 2017 MATLAB routines to tcpyPI v1.6}}
 \definecolor{ink}{HTML}{183C48}
 \definecolor{secondary}{HTML}{595959}
 \pagestyle{fancy}\fancyhf{}
@@ -23,7 +23,7 @@
 \thispagestyle{plain}
 {\small\sffamily\color{ink}4 December 2026\par}
 {\LARGE\bfseries\sffamily\color{ink}How the PI calculation changes from MATLAB to tcpyPI\par}
-{\large The 2016 and 2017 MATLAB routines and tcpyPI v1.0 through the planned v1.6\par}
+{\large The 2016 and 2017 MATLAB routines and tcpyPI v1.0 through v1.6\par}
 \medskip{\color{ink}\hrule height 0.8pt}\medskip
 
 The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. Stage 04 matches \texttt{pcmin\_2016.m}, his routine with Daniel Gilford's documented 2015--16 modifications.
@@ -69,7 +69,7 @@ The patches act on \texttt{pcmin.m}, starting from Kerry Emanuel's MIT source. S
 \patchline{14--15}{Use launch buoyancy and admit shallow crossings}\\
 \patchline{16}{Select the outflow with the greatest positive work}\\
 \patchline{17--18}{Interpolate and integrate in log pressure}}}}
-\versionbox{-26}{tcpyPI v1.6 (in preparation)}
+\versionbox{-26}{tcpyPI v1.6}
 \end{picture}
 \end{center}
 

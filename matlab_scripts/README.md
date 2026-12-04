@@ -74,9 +74,9 @@ git -C "$work" apply --whitespace=nowarn "$steps"/1[3-8]-*.patch
 ```
 
 Stage 01 reconstructs the pre-2015 routine. Patch 04 adds outflow pressure.
-Stop after 07 for tcpyPI v1.0, 09 for v1.3, 12 for v1.5.0, or 18 for the
-v1.6 release in preparation. These stages reproduce the default PI settings
-on surface-first soundings and use the 2016 output argument order.
+Stop after 07 for tcpyPI v1.0, 09 for v1.3, 12 for v1.5.0, or 18 for v1.6.
+These stages reproduce the default PI settings on surface-first soundings and
+use the 2016 output argument order.
 
 | Patch | Change since v1.5.0 |
 |---|---|

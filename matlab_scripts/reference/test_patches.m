@@ -15,7 +15,7 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
 % rows pin the intermediate calculations, in patch order. Stage 13 retains v1.5.0.
 % Rows 14–18 come from the Python revisions a8c49f6, 28f146a, 6f70936,
-% ad631a8 and 9ad9a3e, respectively (v1.6 in preparation).
+% ad631a8 and 9ad9a3e, respectively.
 expected = [
     854.665521508870  96.707171595552  175.15  NaN
     848.005484379165  97.557502745632  175.15  NaN
