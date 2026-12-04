@@ -133,10 +133,10 @@ ERA5_NONCONVERGENT = {
 
 # (VMAX, PMIN, TO, OTL) with outflow_source="cape_star"
 ERA5_EXPECTED = {
-    "central_pacific_1989": (57.34608860710432, 965.5603528795147, 197.34256729381428, 115.58089671873046),
-    "south_pacific_1989": (65.03250742100127, 956.5078981071217, 198.04214439731135, 115.77012981589328),
-    "south_atlantic_2016": (84.45968557794296, 923.5281543565853, 196.64334055784974, 96.18615958400439),
-    "lake_victoria_2020": (78.8532578175507, 728.8409000400866, 204.79945855446022, 74.56880144964688),
+    "central_pacific_1989": (57.389067596987175, 965.4882814771133, 197.3430931062349, 114.91136562901913),
+    "south_pacific_1989": (65.0614857834947, 956.4550099356188, 198.041808711885, 115.10690810377875),
+    "south_atlantic_2016": (84.47702216324062, 923.4901979898735, 196.6435692690041, 95.56280636203955),
+    "lake_victoria_2020": (78.96880884468312, 728.395937632473, 204.82160885461246, 73.85998633088224),
 }
 
 
@@ -234,10 +234,10 @@ def test_problematic_1995_profile_converges():
     # v1.5.0: VMAX=73.86048988, PMIN=938.23858789.
     vmax, pmin, ifl, to, otl = _run(PROFILE_PROBLEMATIC, SST_PROBLEMATIC, MSL_PROBLEMATIC)
     assert ifl == 1
-    np.testing.assert_allclose(vmax, 73.97035789313402, rtol=1e-12)
-    np.testing.assert_allclose(pmin, 937.9599573528975, rtol=1e-12)
-    np.testing.assert_allclose(to, 212.8097774698534, rtol=1e-12)
-    np.testing.assert_allclose(otl, 155.67999820040646, rtol=1e-12)
+    np.testing.assert_allclose(vmax, 73.98113036435151, rtol=1e-12)
+    np.testing.assert_allclose(pmin, 937.9374199965667, rtol=1e-12)
+    np.testing.assert_allclose(to, 212.80938126713758, rtol=1e-12)
+    np.testing.assert_allclose(otl, 155.34128530248438, rtol=1e-12)
 
 
 def test_control_1995_profile_converges():
@@ -245,10 +245,10 @@ def test_control_1995_profile_converges():
     # v1.5.0: VMAX=68.62625534, PMIN=944.21522179.
     vmax, pmin, ifl, to, otl = _run(PROFILE_CONTROL, SST_CONTROL, MSL_CONTROL)
     assert ifl == 1
-    np.testing.assert_allclose(vmax, 68.72124069158049, rtol=1e-12)
-    np.testing.assert_allclose(pmin, 943.9157025350381, rtol=1e-12)
-    np.testing.assert_allclose(to, 214.19613975626416, rtol=1e-12)
-    np.testing.assert_allclose(otl, 160.23306552213148, rtol=1e-12)
+    np.testing.assert_allclose(vmax, 68.7294561518379, rtol=1e-12)
+    np.testing.assert_allclose(pmin, 943.8950699402018, rtol=1e-12)
+    np.testing.assert_allclose(to, 214.19547288672052, rtol=1e-12)
+    np.testing.assert_allclose(otl, 159.7636318592984, rtol=1e-12)
 
 
 def test_francine_issue77_profile_converges():
@@ -256,10 +256,10 @@ def test_francine_issue77_profile_converges():
     # v1.5.0: VMAX=83.36259390, PMIN=922.33308514.
     vmax, pmin, ifl, to, otl = _run(PROFILE_FRANCINE, SST_FRANCINE, MSL_FRANCINE)
     assert ifl == 1
-    np.testing.assert_allclose(vmax, 83.39032223982309, rtol=1e-12)
-    np.testing.assert_allclose(pmin, 922.2577658656031, rtol=1e-12)
-    np.testing.assert_allclose(to, 206.15627981261048, rtol=1e-12)
-    np.testing.assert_allclose(otl, 116.39659879636555, rtol=1e-12)
+    np.testing.assert_allclose(vmax, 83.40581150202046, rtol=1e-12)
+    np.testing.assert_allclose(pmin, 922.2249265284341, rtol=1e-12)
+    np.testing.assert_allclose(to, 206.1554536892502, rtol=1e-12)
+    np.testing.assert_allclose(otl, 115.75428652704507, rtol=1e-12)
 
 
 def test_perturbed_marginal_profiles_converge():

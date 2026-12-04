@@ -1,7 +1,7 @@
 """Tests for the layer between the parcel and the first level above it in ``cape()``.
 
 ``cape()`` integrates this layer from the buoyancy of the parcel at its own
-pressure PP, with the environment interpolated linearly in pressure, so CAPE is
+pressure PP, with the environment interpolated linearly in log pressure, so CAPE is
 continuous as PP crosses a sounding level.
 """
 
@@ -80,19 +80,19 @@ def test_saturated_cape_is_continuous_across_levels(sounding, level):
 @pytest.mark.parametrize(
     "parcel, PP, expected",
     [
-        # (CAPED, TOB, LNB) of v1.5.0
-        (_saturated_parcel, 1000.0, (6226.4908615276045, 195.36176459815547, 93.94117700922241)),
-        (_saturated_parcel, 975.0, (7443.678257046371, 195.97261290246283, 90.88693548768578)),
-        (_saturated_parcel, 950.0, (8676.759300267287, 196.6021399326175, 87.73930033691235)),
-        (_saturated_parcel, 925.0, (9933.534865980271, 197.2517394055032, 84.4913029724838)),
-        (_boundary_layer_parcel, 1000.0, (73.57866254870211, 277.4149384050494, 587.7489734174907)),
+        # (CAPED, TOB, LNB) with zero launch-layer depth
+        (_saturated_parcel, 1000.0, (6233.12055951364, 195.3617645981555, 93.04989372587114)),
+        (_saturated_parcel, 975.0, (7457.13428564749, 195.97261290246283, 89.73164197323841)),
+        (_saturated_parcel, 950.0, (8698.04001351955, 196.60213993261752, 86.43569327895382)),
+        (_saturated_parcel, 925.0, (9962.154911329702, 197.25173940550323, 83.1615192004273)),
+        (_boundary_layer_parcel, 1000.0, (73.60050500303038, 277.41493840504944, 587.343649075546)),
         # two buoyant layers: the lower one has more work (v1.5.0: 267.33 J/kg, LNB at 213 hPa)
-        (_boundary_layer_parcel, 975.0, (308.71702998092223, 269.6223554304841, 480.90444288105147)),
-        (_boundary_layer_parcel, 950.0, (1203.7464283044642, 202.13004811749212, 131.1876503671629)),
-        (_boundary_layer_parcel, 925.0, (2269.452206062458, 198.27873072135756, 117.20304467232327)),
+        (_boundary_layer_parcel, 975.0, (308.7710005528422, 269.6223554304841, 480.28022878775135)),
+        (_boundary_layer_parcel, 950.0, (1204.447502553589, 202.1300481174921, 130.7699168691978)),
+        (_boundary_layer_parcel, 925.0, (2270.8070899001186, 198.27873072135756, 116.59660131527268)),
     ],
 )
-def test_parcel_on_a_level_is_unchanged(parcel, PP, expected):
+def test_parcel_on_a_level(parcel, PP, expected):
     # the layer between the parcel and JMIN has no depth
     out = cape(*parcel("example", PP))
     assert out[3] == 1
@@ -140,17 +140,17 @@ def test_lnb_between_parcel_and_first_level():
         assert CAPED > 0
         assert P[1] < LNB < PP
         # the temperature is interpolated between the two levels around the parcel
-        np.testing.assert_allclose(TOB, np.interp(LNB, P[1::-1], T[1::-1]), rtol=1e-12)
+        np.testing.assert_allclose(TOB, np.interp(np.log(LNB), np.log(P[1::-1]), T[1::-1]), rtol=1e-12)
 
 
 def test_cape_vanishes_continuously_with_buoyancy_at_parcel():
     # as the parcel's buoyancy at its own pressure goes to zero, so does its CAPE
     _, _, T, R, P = _synthetic(0.0, 15.0)
     PP, RP = 990.0, R[0]
-    # environmental density temperature at PP, interpolated linearly in pressure
+    # environmental density temperature at PP, interpolated linearly in log pressure
     TV0 = utilities.Trho(T[0], R[0], R[0])
     TV1 = utilities.Trho(T[1], R[1], R[1])
-    TV_PP = TV1 + (PP - P[1]) / (P[0] - P[1]) * (TV0 - TV1)
+    TV_PP = TV1 + np.log(PP / P[1]) / np.log(P[0] / P[1]) * (TV0 - TV1)
 
     capes = []
     for buoyancy in (1.0, 0.1, 0.01, 0.001):

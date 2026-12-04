@@ -65,6 +65,8 @@ Revision History:
       the PI iteration can lock into a period-2 cycle (IFL=2).
     - cape(): IFLAG=4 is also returned when no candidate has positive work. pcmin.m reports
       zero CAPE with TOB and LNB at the highest buoyant level (IFLAG=1).
+  Revised 12/3/2026 (log-pressure CAPE):
+    - cape(): interpolate the launch environment and buoyancy crossings in log pressure.
 """
 # doctest: +ELLIPSIS
 
@@ -306,38 +308,34 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
     #
     #   ***  Find the buoyancy of the parcel at its own pressure, PP  ***
     #
-    # The environment at PP is interpolated linearly in pressure between the level
-    # below the parcel and JMIN (held at its JMIN value if there is no level below)
+    # Interpolate both environmental temperatures with the same log-pressure weight.
+    # Below the lowest retained level, hold its environment constant.
     TV_J=utilities.Trho(T[jmin],R[jmin],R[jmin])
     TV_PP=TV_J
-    T_BELOW=T[jmin]
-    DP=1.0
+    t_lower = T[jmin]
     if (jmin > 0):
-        DP=P[jmin-1]-P[jmin]
-        weight = (PP - P[jmin]) / DP
+        weight = np.log(PP / P[jmin]) / np.log(P[jmin - 1] / P[jmin])
         tv_below = utilities.Trho(T[jmin - 1], R[jmin - 1], R[jmin - 1])
         TV_PP += weight * (tv_below - TV_J)
-        T_BELOW=T[jmin-1]
+        t_lower += weight * (T[jmin - 1] - T[jmin])
     # Signed work from launch to the lower end of each layer (J/kg).
     p_lower = PP
     b_lower = utilities.Trho(TP, RP, RP) - TV_PP
-    t_lower = T_BELOW
     work = 0.0
     CAPED = 0
     TOB = np.nan
     LNB = np.nan
     for j in range(jmin, nlvl):
         b_upper = TVRDIF[j]
+        depth = np.log(p_lower / P[j])
         if b_lower > 0 and b_upper <= 0:
-            lnb = (P[j] * b_lower - p_lower * b_upper) / (b_lower - b_upper)
+            fraction = b_lower / (b_lower - b_upper)
+            lnb = P[j] * np.exp((1.0 - fraction) * depth)
             peak = work + constants.RD * b_lower * (p_lower - lnb) / (p_lower + lnb)
             if peak > CAPED:
                 CAPED = peak
                 LNB = lnb
-                if j == jmin:
-                    TOB = T[j] + (lnb - P[j]) / DP * (T_BELOW - T[j])
-                else:
-                    TOB = (t_lower * (lnb - P[j]) + T[j] * (p_lower - lnb)) / (p_lower - P[j])
+                TOB = t_lower + fraction * (T[j] - t_lower)
 
         work += constants.RD * (b_lower + b_upper) * (p_lower - P[j]) / (p_lower + P[j])
         p_lower, b_lower, t_lower = P[j], b_upper, T[j]
@@ -835,11 +833,11 @@ def pi(
         >>> R = level_data[:, 2]
         >>> VMAX, PMIN, IFL, TO, OTL = pi(SSTC, MSL, P, TC, R)
         >>> print(f"VMAX: {VMAX}\nPMIN: {PMIN}\nIFL: {IFL}\nTO: {TO}\nOTL: {OTL}")
-        VMAX: 82.1959...
-        PMIN: 902.4389...
+        VMAX: 82.3514...
+        PMIN: 901.9517...
         IFL: 1
-        TO: 197.1137...
-        OTL: 85.1811...
+        TO: 197.1238...
+        OTL: 83.7959...
 
     Exceptional cases:
         - SST is missing, e.g. over land
@@ -858,7 +856,7 @@ def pi(
 
         - Mixing ratios contain a nan
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
-            (82.1959..., 902.4389..., 1, 197.1137..., 85.1811...)
+            (82.3514..., 901.9517..., 1, 197.1238..., 83.7959...)
     """
     if outflow_source == "cape_star":
         outflow_source_flag = 0
