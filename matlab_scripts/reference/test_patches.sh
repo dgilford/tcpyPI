@@ -6,13 +6,12 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/pcmin.XXXXXXXX")
 trap 'rm -rf "$scratch"' 0
 git init -q "$scratch"
 cd "$scratch"
-routine=emanuel_2017_pcmin.m
-cp "$reference/../$routine" .
+tr -d '\r' < "$reference/../pcmin_2017.m" > pcmin.m
 stage=0
 
 check_stage() {
     # Expose the local CAPE function to Octave without changing its body.
-    sed -n '/^[[:space:]]*function \[CAPED,TOB,/,$p' "$routine" > cape.m
+    sed -n '/^[[:space:]]*function \[CAPED,TOB,/,$p' pcmin.m > cape.m
     octave-cli --no-history -qf "$reference/test_patches.m" "$stage"
 }
 
@@ -26,7 +25,7 @@ for patch in "$reference"/patches/steps/*.patch; do
     esac
     git apply --whitespace=nowarn "$patch"
     if [ "$stage" -eq 4 ]; then
-        routine=gilford_2016_pcmin.m
+        cmp pcmin.m "$reference/../pcmin_2016.m"
     fi
     check_stage
 done

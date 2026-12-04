@@ -1,6 +1,6 @@
-diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
---- a/gilford_2016_pcmin.m
-+++ b/gilford_2016_pcmin.m
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
 @@ -124,13 +124,14 @@
  %
  %   ***   Begin iteration to find mimimum pressure   ***

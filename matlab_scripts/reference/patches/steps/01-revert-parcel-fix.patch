@@ -1,6 +1,6 @@
-diff --git a/emanuel_2017_pcmin.m b/emanuel_2017_pcmin.m
---- a/emanuel_2017_pcmin.m
-+++ b/emanuel_2017_pcmin.m
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
 @@ -3,11 +3,8 @@
  %   Revised on 9/24/2005 to fix convergence problems at high pressure
  %     Converted to MATLAB  5/17/2008.

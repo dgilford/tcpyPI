@@ -1,5 +1,5 @@
-%
-          function [PMIN,VMAX,TO,LNB,IFL]= gilford_2016_pcmin(SST,PSL,P,T,R)
+% Kerry Emanuel's routine with Daniel Gilford's documented 2015-16 modifications.
+          function [PMIN,VMAX,TO,LNB,IFL]= pcmin(SST,PSL,P,T,R)
 %
 %   Revised on 9/24/2005 to fix convergence problems at high pressure
 %     Converted to MATLAB  5/17/2008

@@ -1,6 +1,6 @@
-diff --git a/gilford_2016_pcmin.m b/gilford_2016_pcmin.m
---- a/gilford_2016_pcmin.m
-+++ b/gilford_2016_pcmin.m
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
 @@ -9,11 +9,8 @@
  %   Revised 8/5/16 by D. Gilford to fix the "cape()" function output and include LNB
  %   Revised 10/3/16 by D. Gilford to set the LNB to the pressure-weighted crossing of the buoyancy from negative to positive (the zero-line)

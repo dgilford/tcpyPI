@@ -54,7 +54,7 @@ msl=slp_dat.slp./100;               % Pa -->	hPa
 % T=squeeze(T(:,:,:,mon));
 % msl=squeeze(msl(:,:,mon));
 
-%% Calculate Potential Intensity with the BE02 algorithm (gilford_2016_pcmin.m)
+%% Calculate Potential Intensity with the BE02 algorithm (pcmin_2016.m)
 
 % inputs:
 % sst 
@@ -82,7 +82,7 @@ for x=1:nlon
         for m=1:12
             if (squeeze(sst(x,y,m)) > 0)
                 [PMIN(x,y,m),VMAX(x,y,m),TO(x,y,m),LNB(x,y,m),IFL(x,y,m)]= ...
-                    gilford_2016_pcmin(squeeze(sst(x,y,m)),squeeze(msl(x,y,m)), ...
+                    pcmin_2016(squeeze(sst(x,y,m)),squeeze(msl(x,y,m)), ...
                     squeeze(p),squeeze(T(x,y,:,m)),squeeze(q(x,y,:,m)));
             end
 		end
@@ -95,7 +95,7 @@ yi=38;
 mi=1;
 for k=1:100
     t = cputime;
-    [check,check2,check3,check4]=gilford_2016_pcmin(squeeze(sst(xi,yi,mi)),squeeze(msl(xi,yi,mi)), ...
+    [check,check2,check3,check4]=pcmin_2016(squeeze(sst(xi,yi,mi)),squeeze(msl(xi,yi,mi)), ...
                     squeeze(p),squeeze(T(xi,yi,:,mi)),squeeze(q(xi,yi,:,mi)));
     e = cputime-t;
     time_elapsed(k,1)=e;
