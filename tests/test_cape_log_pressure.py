@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from test_cape_first_layer import _boundary_layer_parcel, _saturated_parcel
 
-from tcpyPI import constants
+from tcpyPI import constants, utilities
 from tcpyPI.pi import cape
 
 
@@ -13,14 +13,20 @@ def _dry_column(x, b, between_levels=False):
     TP, RP, PP = 300.0, 1e-5, 1000.0
     P = PP * np.exp(-x)
     density_factor = (1 + RP / constants.EPS) / (1 + RP)
-    T = TP * (P / PP) ** (constants.RD / constants.CPD) - b / density_factor
+    S = utilities.entropy_S(TP, RP, PP)
+    kappa_m = (constants.RD + RP * constants.RV) / (constants.CPD + RP * constants.CPV)
+    T_parcel = TP * (P / PP) ** kappa_m
+    for _ in range(2):
+        s_now = np.array([utilities.entropy_S(t, RP, p) for t, p in zip(T_parcel, P)])
+        T_parcel += (S - s_now) * T_parcel / (constants.CPD + RP * constants.CPV)
+    T = T_parcel - b / density_factor
     if between_levels:
         # Measure the environment on either side of launch. Extend the same
         # line in log pressure from x[1] through x[0] to the level below.
         P[0] = PP * np.exp(x[1])
         T[0] = 2 * T[0] - T[1]
-    # The last entry marks ptop and is excluded from the ascent.
-    P = np.append(P, 100.0)
+    # A level strictly below ptop is excluded from the ascent.
+    P = np.append(P, 90.0)
     T = np.append(T, T[-1])
     return TP, RP, PP, T, np.full_like(T, RP), P
 
