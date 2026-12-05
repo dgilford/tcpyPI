@@ -1,155 +1,150 @@
 # tcpyPI: Potential Intensity Calculations in Python
+
 <p align="center">
 <img src="./figures/readme_image.png" alt="" width="720" height="480">
 </p>
 
-tcpyPI, 'pyPI' for short, is a set of scripts and notebooks that compute and validate tropical cyclone (TC) potential intensity (PI) calculations in Python.
-It is a fully documented and improved port of the [Bister and Emanuel 2002](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2001JD000776) algorithm (hereafter BE02) which was originally written in FORTRAN---and then MATLAB---by Prof. Kerry Emanuel (MIT).
-Kerry's original MATLAB code (**pcmin.m**) is found at:
+`tcpyPI` ("pyPI") computes tropical cyclone potential intensity (PI) following [Bister & Emanuel (2002)](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2001JD000776) (BE02), originally implemented in FORTRAN and MATLAB (`pcmin.m`) by Prof. Kerry Emanuel (MIT).
 
-* [http://texmex.mit.edu/pub/emanuel/TCMAX](http://texmex.mit.edu/pub/emanuel/TCMAX)
+Version 2 is a ground-up modernization built around:
+- **Canonical SI units** (`K`, `Pa`, `kg/kg` $\to$ `m/s`, `Pa`, `K`, `Pa`) with explicit `mixing_ratio` vs `specific_humidity` handling.
+- **Full `float64` root-finding** (safeguarded analytical-derivative Newton parcel entropy inversion + Chandrupatla's inverse-quadratic eyewall pressure solver to `1e-8 Pa`).
+- **Multi-core Numba batch execution** (~`0.12 s` for 126,144 MERRA-2 columns on 24 threads) with automatic GIL-released serial execution inside Dask worker threads.
+- **Mutually exclusive `PIStatus` codes** (`uint8` enum + CF-1.8 `flag_values` / `flag_meanings`).
+- **Lazy, independent `pint`, `xarray`, and `pint-xarray` support** with zero extra hard dependencies beyond `numpy>=2.0` and `numba>=0.60`.
 
-The goals in developing and maintaining pyPI are to:
-* supply a freely available validated Python potential intensity calculator,
-* carefully document the BE02 algorithm and its Python implementation, and to
-* demonstrate and encourage the use of potential intensity theory in tropical cyclone climatology analysis.
-
-If you have any questions, comments, or feedback, please [contact the developer](mailto:dgilford@climatecentral.org) or open an [Issue](https://github.com/dgilford/pyPI/issues) in the repository. A paper detailing pyPI is published [at Geoscientific Model Development](https://gmd.copernicus.org/articles/14/2351/2021/gmd-14-2351-2021.pdf).
+If you have questions or feedback, please [contact Daniel Gilford](mailto:dgilford@climatecentral.org) or open an [Issue](https://github.com/dgilford/tcpyPI/issues).
 
 ## Citation
-pyPI was developed by [Daniel Gilford](https://github.com/dgilford) and is archived on Zenodo. A machine-readable [`CITATION.cff`](CITATION.cff) is included.
 
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.3756005-1682D4.svg)](https://doi.org/10.5281/zenodo.3756005)
 
-If you use pyPI in your work, please cite **both** the paper and the software. The Zenodo **concept DOI** below always resolves to the latest version (cite a specific version DOI if you need it, e.g. `10.5281/zenodo.24353059` for v1.5.0):
+If you use `tcpyPI` in scientific work, please cite **both** the GMD paper and the software archive:
 
 > Gilford, D. M.: pyPI (v1.3): Tropical Cyclone Potential Intensity Calculations in Python, Geosci. Model Dev., 14, 2351–2369, https://doi.org/10.5194/gmd-14-2351-2021, 2021.
 
-and
-
 > Gilford, D. M.: tcpyPI (pyPI): Tropical Cyclone Potential Intensity Calculations in Python. Zenodo. https://doi.org/10.5281/zenodo.3756005
 
+## Installation
 
-## Full pyPI Description
-
-Please read [pyPI_Users_Guide_v1.3.pdf](pyPI_Users_Guide_v1.3.pdf) for a full overview and details on pyPI.
-The description includes the pyPI background, a PI computation derivation, validation against the commonly-used MATLAB algorithm (pcmin), and a set of sample analyses.
-
-## Getting Started
-
-pyPI requires **Python version 3.7+** to run.
-To get pyPI up and running on your system, clone the repository and ensure that you have the required dependencies.
-
-### Installation
-
-pyPI is packaged using the python package manager [pip](https://pip.pypa.io/en/stable/).
-
-[![PyPI version](https://badge.fury.io/py/tcpypi.svg)](https://badge.fury.io/py/tcpypi)
-
-To install tcpypi from the command line:
+Requires **Python 3.12+**, `numpy >= 2.0`, and `numba >= 0.60`:
 
 ```bash
 pip install tcpypi
 ```
 
-### tcpyPI Dependencies
+`xarray`, `dask`, `pint`, and `pint-xarray` are detected lazily when installed—no extras flags are required.
 
-* NumPy
-* [Numba](http://numba.pydata.org/)
+## Quick Start
 
-Not required by tcpyPI---but highly recommended!---is the versatility in calculating PI over large datasets provided by [xarray](http://xarray.pydata.org/en/stable/).
-Dependency versions were originally handled by [Dependabot](https://dependabot.com/), but the code was not resilient to these changes so they are currently defunct (as of 10 August 2022). Please [notify me](mailto:dgilford@climatecentral.org) immediately if installation problems persist.
-
-### Python Implementation of "pc_min" (BE02 PI Calculator)
-
-[pi.py](src/tcpyPI/pi.py) is the Python function which directly computes PI given atmospheric and ocean state variables (akin to the BE02 algorithm MATLAB implementation [pcmin_2016.m](matlab_scripts/pcmin_2016.m)). Given input vector columns of environmental atmospheric temperatures (T) and mixing ratios (R) on a pressure grid (P), sea surface temperatures (SST), and mean sea-level pressures (MSL), the algorithm outputs potential intensity, the outflow level, the outflow temperature, and the minimum central pressure, and a flag that shows the status of the completed PI calculation. pyPI is an improvement on pcmin in that it handles missing values depending on user input flags.
-
-Users who want to apply the PI calculation to a set of local environmental conditions need only to download [pi.py](./src/tcpyPI/pi.py), organize their data appropriately, and call the function to return outputs, e.g.:
-```
-(VMAX,PMIN,IFL,TO,LNB)=pi(SST,MSL,P,T,R)
-```
-
-### Sensitivity & Configuration Options
-
-`tcpyPI.pi()` exposes a few key “sensitivity knobs” that can materially change results. The most commonly explored options are:
-
-- `CKCD` (default `0.9`): exchange coefficient ratio (`Ck/Cd`).
-- `diss_flag` (default `1`): include (`1`) or exclude (`0`) dissipative heating.
-- `ascent_flag` (default `0`): reversible (`0`) vs pseudo-adiabatic (`1`) ascent assumption.
-- `V_reduc` (default `0.8`): reduction from gradient wind to 10 m wind speed.
-- `ptop` (default `50` hPa): top pressure bound; setting too high can bias outflow level/temperature.
-- `miss_handle` (default `1`): missing-profile handling; `1` returns missing on any NaNs.
-
-Following BE02, outflow pressure (`OTL`) and temperature (`TO`) come from the level of neutral
-buoyancy of the parcel saturated at the sea surface temperature (CAPE\*). If you previously
-passed `outflow_source="cape_star"`, omit the argument to reproduce those results.
-The former `"cape_env"` diagnostic has been removed.
-
-Example:
+### 1. NumPy / SI Arrays (or `pint.Quantity`)
 
 ```python
-from tcpyPI import pi
+import numpy as np
+import tcpyPI
 
-vmax, pmin, ifl, t0, otl = pi(SSTC, MSL, P, TC, R, CKCD=0.9, diss_flag=1)
+# Single sounding or N-D batch (..., nlev) in canonical SI units (K, Pa, kg/kg).
+# Both surface-first (decreasing p) and top-first (increasing p) profiles are accepted.
+res = tcpyPI.potential_intensity(
+    sst=302.15,
+    msl=101000.0,
+    p=p_pa,                   # (nlev,) or (..., nlev) in Pa
+    t=t_kelvin,               # (..., nlev) in K
+    specific_humidity=q_kgkg, # OR mixing_ratio=r_kgkg (provide exactly one)
+    diagnostics=True,
+)
+
+print(res.vmax, res.pmin, res.t_outflow, res.p_outflow, res.status)
+print(res.status_counts())
 ```
 
-### Log Decomposition (Wing et al. 2015)
+When `pint.Quantity` inputs are passed, outputs are converted from arbitrary compatible units (e.g. `degC`, `hPa`, `g/kg`) and returned wrapped in the caller's own `pint.UnitRegistry`.
 
-tcpyPI provides a simple API for log-decomposing PI into efficiency, disequilibrium, and `Ck/Cd` terms (where `lnpi = ln(V^2)`):
+### 2. `xarray` Datasets & Dask (`tcpyPI.xarray`)
 
 ```python
-from tcpyPI import log_decompose_pi, pi_log_decomposition
+import xarray as xr
+import tcpyPI.xarray as xr_pi
 
-out = pi_log_decomposition(SSTC, MSL, P, TC, R, CKCD=0.9)  # SSTC/TC in Celsius
-lnpi, lneff, lndiseq, lnCKCD = log_decompose_pi(out["vmax"], SSTC, out["t0"], CKCD=0.9, sst_units="C")
+ds = xr.open_dataset("era5_monthly.nc", chunks={"time": 4})
+
+# Auto-detects ERA5 / MERRA-2 / CMIP6 / GFS / JRA / WRF variable names and normalizes units lazily:
+pi_ds = xr_pi.potential_intensity(ds, diagnostics=True)
+
+# Stream a day/region directly from Google Cloud's public ARCO-ERA5 Zarr (no API key needed):
+era5_day = xr_pi.open_arco_era5(time="2024-09-10", lat=slice(15, 35), lon=slice(260, 285))
+era5_pi = xr_pi.potential_intensity(era5_day)
+
+# Or map variable names explicitly (e.g. legacy sample_data.nc where 'q' is mixing ratio):
+sample = xr.open_dataset("data/sample_data.nc")
+sample_pi = xr_pi.potential_intensity(
+    sample, sst="sst", msl="msl", p="p", t="t", mixing_ratio="q"
+)
 ```
 
-### Running a pyPI Sample
+## Status Codes (`PIStatus`)
 
-Included in the pyPI release is a sample script [run_sample.py](run_sample.py) which runs global sample data from MERRA2 (in 2004) through pi.py, vectorizes the output, and performs several simple analyses. To run, simply:
+`res.status` (and `pi_ds["status"]`) is a mutually exclusive `uint8` code grouped by decade:
+
+| Code | `PIStatus` | Meaning & Postconditions |
+| ---: | :--- | :--- |
+| `0` | `OK` | Positive equilibrium PI (`vmax > 0`; all float outputs finite) |
+| `1` | `ZERO_PI_NO_BUOYANCY` | Valid zero PI with `CAPE* == 0` (`vmax == 0`, `pmin` finite, `t_outflow = p_outflow = NaN`) |
+| `2` | `ZERO_PI_SUBCRITICAL` | Valid zero PI with `0 < CAPE* <= CAPE_m` (`vmax == 0`, `pmin`, `t_outflow`, `p_outflow` finite) |
+| `3` | `OK_TOP_TRUNCATED` | Positive PI (`vmax > 0`), but saturated parcel remained buoyant at highest level `>= ptop` |
+| `4` | `OK_OUTFLOW_AMBIGUOUS` | Positive PI (`vmax > 0`) at a collapsed bracket where `t_outflow` switches across tied outflow layers (`residual` stored in diagnostics) |
+| `5` | `OK_MULTIPLE_EQUILIBRIA` | Multiple locally stable eyewall equilibria exist across a mid-level CIN barrier (`equilibrium="upper"` or `"lower"` selects which is reported) |
+| `10` | `MISSING_SST` | `sst` is `NaN` (e.g. land mask; all float outputs `NaN`) |
+| `11` | `COLD_SST` | `sst <= options.sst_min` when `sst_min` is configured |
+| `20` | `MISSING_PRESSURE` | `NaN` in `msl` or column `p` |
+| `21` | `MISSING_TEMPERATURE` | `NaN` in retained `t` (`p >= ptop`) |
+| `22` | `MISSING_SURFACE_HUMIDITY` | `NaN` humidity at lowest valid launch level |
+| `23` | `MISSING_HUMIDITY` | `NaN` humidity aloft when `missing_upper_humidity="reject"` |
+| `24` | `UNPHYSICAL_INPUT` | Out-of-range temperature/pressure/humidity or boiling surface state |
+| `30` | `HYPERCANE_NO_EQUILIBRIUM` | Supercritical state where `G(p_rmw) < p_rmw` everywhere down to the vapor/sounding floor |
+| `32` | `SOLVER_NONCONVERGENCE` | Parcel or eyewall iteration failed to converge |
+
+Use `res.ok` (`status < 10`) to mask valid physical equilibria.
+
+## Configuration (`PIOptions` & `ThermoConstants`)
+
+```python
+from tcpyPI import EMANUEL_THERMO, PHYSICAL_THERMO, PIOptions, potential_intensity
+
+opts = PIOptions(
+    ck_cd=0.9,                        # Enthalpy / momentum exchange ratio Ck/Cd
+    pseudo_adiabatic=False,           # False = reversible ascent; True = pseudo-adiabatic
+    dissipative_heating=True,         # True = include SST / T_outflow dissipative heating
+    v_reduc=0.8,                      # Gradient-to-10 m wind reduction factor
+    eye_exponent=2.0,                 # Eye pressure profile exponent b
+    ptop=5000.0,                      # Inclusive upper-level cutoff in Pa (50 hPa)
+    sst_min=None,                     # Optional cold-SST mask threshold in K (e.g. 278.15)
+    p_rmw_min=None,                   # Optional RMW pressure floor in Pa (None = turnover check)
+    subsurface_nans="reject",         # "reject" or "skip" terrain-masked bottom NaNs
+    missing_upper_humidity="reject",  # "reject" or "zero" missing upper-level humidity
+    equilibrium="upper",              # "upper" (ambient spin-up) or "lower" (deep finite-amplitude)
+)
+
+# Compare Emanuel's tuned liquid heat capacity (cl = 2500 J/(kg K)) vs physical (4190 J/(kg K)):
+res_phys = potential_intensity(..., options=opts, thermo=PHYSICAL_THERMO)
 ```
-python run_sample.py
-```
-and examine the outputs locally produced in [full_sample_output.nc](./data/full_sample_output.nc).
 
-## File Descriptions
+## Migrating from v1 (`tcpyPI.legacy`)
 
-#### Key files
-* **[pi.py](./src/tcpyPI/pi.py)** - The primary function of pyPI, that computes and outputs PI (and associated variables) given atmospheric and ocean state variables.
-* **[run_sample.py](run_sample.py)** - Example script that computes PI and accompanying analyses over the entire sample dataset
+To keep the root `tcpyPI` namespace clean in v2, the v1 mixed-unit entrypoints now live in **`tcpyPI.legacy`** (`from tcpyPI.legacy import pi, cape, log_decompose_pi, pi_log_decomposition, solve_temperature_from_entropy`, emitting `DeprecationWarning`; calling `tcpyPI.pi(...)` directly on the root package raises a `TypeError` pointing to `tcpyPI.potential_intensity` and `tcpyPI.legacy`):
 
-#### Data
-* [sample_data.nc](./data/sample_data.nc) - Sample atmospheric and ocean state variable data and BE02 MATLAB output data; values are monthly averages over the globe from MERRA2 in 2004.
-* [mdr.json](./data/mdr.json) - Main Development Region definitions from [Gilford et al. (2017)](https://journals.ametsoc.org/doi/abs/10.1175/JCLI-D-16-0827.1)
-* [raw_sample_output.nc](./data/raw_sample_output.nc) - Sample outputs from pi.py *only* created by run_sample.py
-* [full_sample_output.nc](./data/full_sample_output.nc) - Full set of sample outputs from pi.py as well as sample analyses such as PI decomposition
+1. **Units**: `potential_intensity()` and `lift_parcel()` take canonical **SI** (`K`, `Pa`, `kg/kg`) and return `pmin` and `p_outflow` in **`Pa`**. Bare NumPy inputs run a best-effort full-array plausibility guard against obvious `degC`, `hPa`, or `> 1` humidity arrays, though very dry `g/kg` profiles (`<= 1`) overlap valid `kg/kg` magnitudes—use `tcpyPI.xarray.potential_intensity()` (with CF `units`) or `pint.Quantity` inputs for explicit unit conversion.
+2. **Humidity**: Specify **either** `mixing_ratio=` ($r = m_v / m_d$) **or** `specific_humidity=` ($q = m_v / (m_d + m_v)$) explicitly—ERA5's `"q"` is specific humidity and is converted internally via $r = q / (1 - q)$.
+3. **Updated physical defaults & shim safety**:
+   - No hardcoded `SST <= 5 °C` `NaN` cliff by default (`PIOptions(sst_min=278.15)` restores it).
+   - Eyewall launch pressure clamps to the lowest valid sounding pressure `min(p_rmw, p_lowest)` rather than literal `1000 hPa`.
+   - Hypercane non-equilibrium (`PIStatus.HYPERCANE_NO_EQUILIBRIUM`) is detected mathematically after searching down to the vapor/sounding floor rather than bailing out at a hardcoded `400 hPa` floor (`PIOptions(p_rmw_min=40_000.0)` restores the `400 hPa` floor). When multiple locally stable equilibria exist across a CIN cap (`PIStatus.OK_MULTIPLE_EQUILIBRIA`), `equilibrium="upper"` (default) reports the highest-pressure equilibrium and `equilibrium="lower"` reports the deepest stable equilibrium.
+   - Upper-level `NaN` humidity is rejected by default (`PIStatus.MISSING_HUMIDITY`); pass `PIOptions(missing_upper_humidity="zero")` for radiosondes whose hygrometers cut out aloft. Both v2 and `tcpyPI.legacy.pi()` require finite launch-level humidity (`R[first_valid]`): a missing surface humidity now returns `IFL = 3` (`NaN`) rather than v1's silent surface zero-fill.
 
-#### Validation and Testing Notebooks
-* **[test_pi_calc.ipynb](./notebooks/test_pi_calc.ipynb)** - Simple code showing a single call of pi.py and testing the speed of the algorithm
-* **[verify_pi.ipynb](./notebooks/verify_pi.ipynb)** - Notebook validating/verifying pyPI outputs against BE02 MATLAB output data
-* **[sample_output_analyses.ipynb](./notebooks/sample_output_analyses.ipynb)** - Notebook showing examples of pyPI outputs and simple PI analyses
+## Authors & License
 
-#### Misc.
-* **[utilities.py](./src/tcpyPI/utilities.py)** - Set of functions used in the pyPI codebase
-* **[constants.py](./src/tcpyPI/constants.py)** - Set of meteorological constants used in the pyPI codebase
-* **[reference_calculations.m](./matlab_scripts/reference_calculations.m)** - Script used to generate sample BE02 MATLAB output data from original MERRA2 files monthly mean; included for posterity and transparency
-* **[pcmin_2016.m](./matlab_scripts/pcmin_2016.m)** - Kerry Emanuel’s MATLAB routine with Daniel Gilford’s documented 2015–16 modifications, used in the analyses of Gilford et al. ([2017](https://journals.ametsoc.org/doi/abs/10.1175/JCLI-D-16-0827.1), [2019](https://journals.ametsoc.org/doi/10.1175/MWR-D-19-0021.1)).
-* **[clock_pypi.ipynb](./notebooks/clock_pypi.ipynb)** - Notebook estimating the time it takes to run pyPI on a laptop
+* **Daniel M. Gilford, PhD** — *Creation, Development, & Maintenance* ([GitHub](https://github.com/dgilford))
+* **Ben Mares** — *Modernization & v2 Architecture* ([GitHub](https://github.com/maresb))
+* **Daniel Rothenberg, PhD** — *Original Numba Optimization & Sample Code* ([GitHub](https://github.com/darothen))
 
-## Author
-
-* **Daniel M. Gilford, PhD** - *Creation, Development, & Maintenance* - [GitHub](https://github.com/dgilford)
-
-### Contributor(s)
-* **Ben Mares** - *Modernization* - [GitHub](https://github.com/maresb)
-* **Daniel Rothenberg, PhD** - *Numba Optimization & Sample Code* - [GitHub](https://github.com/darothen)
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details
-
-## Acknowledgments
-
-* Kerry Emanuel (MIT) - Development of potential intensity theory; encouragement and permission to pursue Python implementation
-* Susan Solomon (MIT), Paul O'Gorman (MIT), Allison Wing (FSU) - Helpful conversations, advice, and suggestions on TC PI research
-* Dan Chavas (Purdue), Jonathan Lin (MIT), Raphael Rousseau-Rizzi (MIT) - Feedback on pyPI code and documentation
+Licensed under the MIT License — see [LICENSE](LICENSE).
