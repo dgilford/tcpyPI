@@ -70,6 +70,10 @@ Revision History:
       Integrate each whole or partial layer with its exact log-pressure depth.
   Revised 12/4/2026:
     - pi(): removed the outflow_source argument. The saturated parcel (CAPE*) supplies TO and OTL.
+    - cape(): retain sounding levels down to ptop (P >= ptop) instead of stopping before
+      argmin(|P - ptop|) (GitHub issue #98).
+    - cape(): lift unsaturated parcels by conserving reversible entropy S instead of switching
+      at the empirical e_pLCL formula from dry-air Poisson cooling.
 """
 # doctest: +ELLIPSIS
 
@@ -188,7 +192,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
 
     # Populate new environmental profiles removing values above ptop and
     # find new number, N, of profile levels with which to calculate CAPE
-    N=np.argmin(np.abs(P-ptop))
+    N=np.sum(P>=ptop)
     
     P=P[first_lvl:N]
     T=T[first_lvl:N]
@@ -219,35 +223,14 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
         return(CAPED,TOB,LNB,IFLAG)
     
     #
-    #  ***  Define various parcel quantities, including reversible   ***
-    #  ***                       entropy, S                          ***
-    #                         
-    TPC=utilities.T_ktoC(TP)                 # Parcel temperature in Celsius
-    ESP=utilities.es_cc(TPC)                # Parcel's saturated vapor pressure
-    EVP=utilities.ev(RP,PP)                 # Parcel's partial vapor pressure
-    RH=EVP/ESP                              # Parcel's relative humidity
-    RH=min([RH,1.0])                        # ensure that the relatively humidity does not exceed 1.0
-    # calculate reversible total specific entropy per unit mass of dry air (E94, EQN. 4.5.9)
+    #  ***  Calculate reversible total specific entropy, S (E94, EQN. 4.5.9)  ***
+    #
     S=utilities.entropy_S(TP,RP,PP)
-    
-    
-    #
-    #   ***  Estimate lifted condensation level pressure, PLCL   ***
-    #     Based on E94 "calcsound.f" code at http://texmex.mit.edu/pub/emanuel/BOOK/
-    #     see also https://psl.noaa.gov/data/composites/day/calculation.html
-    #
-    #   NOTE: Modern PLCL calculations are made following the exact expressions of Romps (2017),
-    #   see https://journals.ametsoc.org/doi/pdf/10.1175/JAS-D-17-0102.1
-    #   and Python PLCL code at http://romps.berkeley.edu/papers/pubdata/2016/lcl/lcl.py
-    #
-    PLCL=utilities.e_pLCL(TP,RH,PP)
-    
+
     # Initial default values before loop
     CAPED=0
     TOB=T[0]
     IFLAG=1
-    # Values to help loop
-    NCMAX=0
 
     #
     #   ***  Find JMIN, the lowest level at or above the parcel   ***
@@ -271,43 +254,43 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
 
     # loop over each level at or above the parcel level
     for j in range(jmin, nlvl):
-
-        #
-        #   *** Calculate Parcel quantities BELOW lifted condensation level   ***
-        #
-        if (P[j] >= PLCL):
-            # Parcel temperature at this pressure
-            TG=TP*(P[j]/PP)**(constants.RD/constants.CPD)
-            # Parcel Mixing ratio
-            RG=RP
-            # Parcel and Environmental Density Temperatures at this pressure (E94, EQN. 4.3.1 and 6.3.7)
-            TLVR=utilities.Trho(TG,RG,RG)
-            TVENV=utilities.Trho(T[j],R[j],R[j])
-            # Bouyancy of the parcel in the environment (Proxy of E94, EQN. 6.1.5)
-            TVRDIF[j,]=TLVR-TVENV
-            
-        #
-        #   *** Calculate Parcel quantities ABOVE lifted condensation level   ***
-        # 
+        if (P[j] == PP):
+            TG = TP
+            RG = RP
         else:
-            TG, RG, IFLAG = solve_temperature_from_entropy(S=S, P=P[j], RP=RP, T_initial=T[j])
-            if IFLAG == 2:  # Did not converge
-                CAPED=0
-                TOB=T[0]
-                LNB=P[0]
-                # Return the uncoverged values
-                return(CAPED,TOB,LNB,IFLAG)
+            # Saturation temperature where es_cc(TG - 273.15) == ev(RP, P[j]), and entropy there
+            EVP_J = utilities.ev(RP, P[j])
+            LOG_E = np.log(EVP_J / 6.112)
+            TG = utilities.T_Ctok(243.5 * LOG_E / (17.67 - LOG_E))
+            SG = utilities.entropy_S(TG, RP, P[j])
+            if (S >= SG):
+                # Unsaturated (TG >= TSAT, RG = RP): invert entropy_S from saturation
+                STEP = (S - SG) * TG / (constants.CPD + RP * constants.CPV)
+                while np.abs(STEP) > 1e-10:
+                    TG = TG + STEP
+                    SG = utilities.entropy_S(TG, RP, P[j])
+                    STEP = (S - SG) * TG / (constants.CPD + RP * constants.CPV)
+                TG = TG + STEP
+                RG = RP
+            else:
+                # Saturated (TG < TSAT, RG < RP): invert saturated entropy S
+                TG, RG, IFLAG = solve_temperature_from_entropy(
+                    S=S, P=P[j], RP=RP, T_initial=T[j]
+                )
+                if IFLAG == 2:  # Did not converge
+                    CAPED=0
+                    TOB=T[0]
+                    LNB=P[0]
+                    # Return the unconverged values
+                    return(CAPED,TOB,LNB,IFLAG)
 
-            #
-            #   *** Calculate buoyancy   ***
-            #
-            # Parcel total mixing ratio: either reversible (ascent_flag=0) or pseudo-adiabatic (ascent_flag=1)
-            RMEAN=ascent_flag*RG+(1-ascent_flag)*RP
-            # Parcel and Environmental Density Temperatures at this pressure (E94, EQN. 4.3.1 and 6.3.7)
-            TLVR=utilities.Trho(TG,RMEAN,RG)
-            TENV=utilities.Trho(T[j],R[j],R[j])
-            # Bouyancy of the parcel in the environment (Proxy of E94, EQN. 6.1.5)
-            TVRDIF[j,]=TLVR-TENV
+        # Parcel total mixing ratio: either reversible (ascent_flag=0) or pseudo-adiabatic (ascent_flag=1)
+        RMEAN=ascent_flag*RG+(1-ascent_flag)*RP
+        # Parcel and Environmental Density Temperatures at this pressure (E94, EQN. 4.3.1 and 6.3.7)
+        TLVR=utilities.Trho(TG,RMEAN,RG)
+        TENV=utilities.Trho(T[j],R[j],R[j])
+        # Buoyancy of the parcel in the environment (Proxy of E94, EQN. 6.1.5)
+        TVRDIF[j,]=TLVR-TENV
             
 
     #
@@ -784,11 +767,11 @@ def pi(
         >>> R = level_data[:, 2]
         >>> VMAX, PMIN, IFL, TO, OTL = pi(SSTC, MSL, P, TC, R)
         >>> print(f"VMAX: {VMAX}\nPMIN: {PMIN}\nIFL: {IFL}\nTO: {TO}\nOTL: {OTL}")
-        VMAX: 82.4401...
-        PMIN: 901.6316...
+        VMAX: 82.4392...
+        PMIN: 901.6334...
         IFL: 1
-        TO: 197.1308...
-        OTL: 83.7614...
+        TO: 197.1307...
+        OTL: 83.7616...
 
     Exceptional cases:
         - SST is missing, e.g. over land
@@ -807,7 +790,7 @@ def pi(
 
         - Mixing ratios contain a nan
             >>> pi(SSTC, MSL, P, TC, R + nan_in_levels)
-            (82.4401..., 901.6316..., 1, 197.1308..., 83.7614...)
+            (82.4392..., 901.6334..., 1, 197.1307..., 83.7616...)
     """
     return _pi_numba(
         SSTC,
