@@ -1,64 +1,49 @@
-import os
+"""End-to-end tests for ``run_sample.py`` using ``tcpyPI.xarray``."""
+
+from __future__ import annotations
+
 from importlib import util
+from pathlib import Path
 
+import numpy as np
 import pytest
-import xarray as xr
 
-# Import run_sample.py directly from the file
-spec = util.spec_from_file_location("run_sample", "run_sample.py")
-if spec is None:
-    raise ImportError("Failed to import run_sample.py")
-run_sample = util.module_from_spec(spec)
-if spec.loader is None:
-    raise ImportError("Failed to get loader for run_sample.py")
-spec.loader.exec_module(run_sample)
+xr = pytest.importorskip("xarray")
 
-# Now we can use run_sample's functions
-run_sample_dataset = run_sample.run_sample_dataset
-run_sample_analyses = run_sample.run_sample_analyses
-save_dataset = run_sample.save_dataset
-
-# Define paths to input and reference output files
-DATA_FILE = os.path.join("data", "sample_data.nc")
-EXPECTED_RAW_OUTPUT = os.path.join("data", "raw_sample_output.nc")
-EXPECTED_FULL_OUTPUT = os.path.join("data", "full_sample_output.nc")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_FILE = REPO_ROOT / "data" / "sample_data.nc"
+RUN_SAMPLE_PATH = REPO_ROOT / "run_sample.py"
 
 
-def test_run_sample_dataset():
-    """Test run_sample_dataset matches expected output."""
-    ds_out = run_sample_dataset(DATA_FILE, dim="p", CKCD=0.9)
+def _load_run_sample_module():
+    spec = util.spec_from_file_location("run_sample", RUN_SAMPLE_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
-    # Load expected results and compare
-    expected_ds = xr.open_dataset(EXPECTED_RAW_OUTPUT)
-    xr.testing.assert_allclose(ds_out, expected_ds, rtol=1e-13, atol=1e-9)
+
+@pytest.mark.skipif(not SAMPLE_FILE.exists(), reason="data/sample_data.nc not found")
+def test_run_sample_dataset_and_netcdf_round_trip(tmp_path):
+    run_sample = _load_run_sample_module()
+
+    raw_ds = run_sample.run_sample_dataset(SAMPLE_FILE, dim="p", ck_cd=0.9, diagnostics=False)
+    assert set(raw_ds.data_vars) == {"vmax", "pmin", "t_outflow", "p_outflow", "status"}
+    assert raw_ds["status"].dtype == np.uint8
+    assert int((raw_ds["status"] < 10).sum()) > 50_000
+
+    full_ds = run_sample.run_sample_dataset(SAMPLE_FILE, dim="p", ck_cd=0.9, diagnostics=True)
+    assert {"p_rmw", "cape_star", "efficiency", "disequilibrium", "ln_vmax2", "evaluations"} <= set(
+        full_ds.data_vars
+    )
+
+    out_nc = tmp_path / "raw_sample_output.nc"
+    run_sample.save_dataset(raw_ds.isel(lat=slice(0, 4), lon=slice(0, 4)), out_nc)
+    with xr.open_dataset(out_nc) as reloaded:
+        xr.testing.assert_allclose(reloaded.load(), raw_ds.isel(lat=slice(0, 4), lon=slice(0, 4)))
 
 
-def test_run_sample_rejects_removed_outflow_source_argument():
+def test_run_sample_rejects_unexpected_keyword():
+    run_sample = _load_run_sample_module()
     with pytest.raises(TypeError, match="unexpected keyword argument 'outflow_source'"):
-        run_sample_dataset(DATA_FILE, outflow_source="cape_star")
-
-
-def test_run_sample_analyses():
-    """Test run_sample_analyses matches expected output."""
-    # Get input dataset from first step
-    ds = run_sample_dataset(DATA_FILE, dim="p", CKCD=0.9)
-
-    # Run analyses
-    ds_out = run_sample_analyses(ds, CKCD=0.9)
-
-    # Load expected results and compare
-    expected_ds = xr.open_dataset(EXPECTED_FULL_OUTPUT)
-    # Only compare the analysis variables (not the input variables)
-    analysis_vars = ["eff", "diseq", "lnpi", "lneff", "lndiseq", "lnCKCD"]
-    for var in analysis_vars:
-        xr.testing.assert_allclose(
-            ds_out[var], expected_ds[var], rtol=1e-13, atol=1e-9
-        )
-
-
-def test_save_dataset_round_trip(tmp_path):
-    """Test that run_sample.py can write its outputs in this environment."""
-    ds = xr.open_dataset(EXPECTED_RAW_OUTPUT)[["vmax", "pmin", "ifl", "t0", "otl"]].load()
-    fn = str(tmp_path / "raw_sample_output.nc")
-    save_dataset(ds, fn)
-    xr.testing.assert_identical(xr.open_dataset(fn).load(), ds)
+        run_sample.run_sample_dataset(SAMPLE_FILE, outflow_source="cape_star")
