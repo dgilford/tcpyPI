@@ -7,47 +7,64 @@ on:
   pull_request:
 
 jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: prefix-dev/setup-pixi@v0.9.1
+      with:
+        environments: lint
+    - name: Ruff lint
+      run: pixi run -e lint lint
+    - name: Ruff format check
+      run: pixi run -e lint format-check
+    - name: Mypy type check
+      run: pixi run -e lint typecheck
+
   test:
-    name: ${{ matrix.os }}-${{ matrix.dependencies }}
+    name: ${{ matrix.os }}-${{ matrix.env }}
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false  # Don't cancel other jobs if one fails
+      fail-fast: false
       matrix:
-        # macos-15-intel (x86_64): GitHub's macOS arm64 pool keeps failing to
-        # acquire runners ("capacity constraints"), cancelling the job
         os: [ubuntu-latest, macos-15-intel, windows-latest]
-        dependencies: ["latest", "old"]
+        env: [test-latest, test-pint-latest, test-xarray-latest, test-full-latest, test-full-min]
         exclude:
-          # The old-dependency envs are linux-64/win-64 only, so exclude this combo
           - os: macos-15-intel
-            dependencies: "old"
+            env: test-pint-latest
+          - os: windows-latest
+            env: test-pint-latest
 
     steps:
     - uses: actions/checkout@v4
       with:
-        fetch-depth: 0  # Needed for git history (tags)
+        fetch-depth: 0
 
     - uses: prefix-dev/setup-pixi@v0.9.1
       with:
-        environments: >-
-          test-${{ matrix.dependencies }}
-          test-xarray-${{ matrix.dependencies }}
+        environments: ${{ matrix.env }}
 
-    - name: Run basic tests
+    - name: Run tests
       run: |
-        pixi run -e test-${{ matrix.dependencies }} basic-tests
-
-    - name: Run xarray tests
-      run: |
-        pixi run -e test-xarray-${{ matrix.dependencies }} xarray-tests
+        if [[ "${{ matrix.env }}" == *"xarray"* ]] || [[ "${{ matrix.env }}" == *"full"* ]]; then
+          pixi run -e ${{ matrix.env }} all-tests
+        else
+          pixi run -e ${{ matrix.env }} basic-tests
+        fi
+        if [[ "${{ matrix.os }}" == "ubuntu-latest" ]] && [[ "${{ matrix.env }}" == "test-latest" ]]; then
+          pixi run -e test-latest no-numba-tests
+        fi
+      shell: bash
 
   octave:
     name: octave-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false  # Don't cancel other jobs if one fails
+      fail-fast: false
       matrix:
-        # Octave is not packaged for win-64 on conda-forge.
         os: [ubuntu-latest, macos-15-intel]
 
     steps:
@@ -58,8 +75,7 @@ jobs:
         environments: octave
 
     - name: Validate both MATLAB references under Octave
-      run: |
-        pixi run --locked -e octave pc-min-octave
+      run: pixi run --locked -e octave pc-min-octave
 
     - name: Replay and test the twelve PI patches
       run: pixi run --locked -e octave pc-min-patches
