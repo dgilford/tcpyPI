@@ -228,6 +228,49 @@ def rv(E, P):
     return constants.EPS * E / (P - E)
 
 
+def specific_humidity_to_mixing_ratio(q, units="g/kg"):
+    """Convert specific humidity to water-vapor mixing ratio.
+
+    ``pi()`` and the other tcpyPI routines take the water-vapor **mixing ratio**
+    (mass of vapor per mass of dry air). Most reanalyses and models (ERA5, MERRA-2,
+    CMIP ``hus``) provide **specific humidity** (mass of vapor per mass of moist
+    air). Convert with this function before calling tcpyPI; passing specific
+    humidity directly underestimates the vapor content by a factor of ``1 - q``
+    (about 2% in a humid tropical boundary layer).
+
+    The conversion is r = q / (1 - q), with q and r in kg/kg.
+
+    Parameters
+    ----------
+    q : float or array-like
+        Specific humidity. NaNs propagate.
+    units : {"g/kg", "kg/kg"}, default "g/kg"
+        Units of ``q``. The result is returned in the same units. The default
+        matches the g/kg mixing ratio that ``pi()`` expects.
+
+    Returns
+    -------
+    float or ndarray
+        Water-vapor mixing ratio, in ``units``.
+
+    Examples
+    --------
+        >>> specific_humidity_to_mixing_ratio(18.0)
+        18.329...
+        >>> specific_humidity_to_mixing_ratio(0.018, units="kg/kg")
+        0.018329...
+    """
+    if units == "g/kg":
+        scale = 1000.0
+    elif units == "kg/kg":
+        scale = 1.0
+    else:
+        raise ValueError(f"Invalid units={units!r}; expected 'g/kg' or 'kg/kg'.")
+    q_kgkg = np.asarray(q, dtype=float) / scale
+    r = scale * q_kgkg / (1.0 - q_kgkg)
+    return r if r.ndim else float(r)
+
+
 @njit()
 def entropy_S(T, R, P):
     """Calculate total specific entropy per unit mass of dry air (E94, EQN. 4.5.9).

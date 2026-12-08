@@ -415,8 +415,9 @@ def entropy_deficit_te12_from_profile(
     T : array-like
         Temperature profile. Units given by `T_units`.
     q : array-like
-        Specific humidity or mixing ratio profile. Units given by `q_units`.
-        For consistency with `tcpyPI.pi`, defaults assume `q` is mixing ratio in g/kg.
+        Water-vapor mixing ratio profile, as for `tcpyPI.pi`. Units given by `q_units`.
+        Convert specific humidity first with
+        `tcpyPI.utilities.specific_humidity_to_mixing_ratio`.
     T_units : {"K", "C"}, default="K"
         Units of `T`.
     q_units : {"g/kg", "g/g"}, default="g/kg"
@@ -430,7 +431,7 @@ def entropy_deficit_te12_from_profile(
     T2m : float, optional
         2m air temperature.
     q2m : float, optional
-        2m humidity in units given by `q_units`.
+        2m water-vapor mixing ratio in units given by `q_units`.
     sb_source : {"t2m", "layer_1000_900", "lowest_level"}, default="t2m"
         Primary source for boundary-layer entropy `sb`.
     sb_fallback : tuple of str, default=("layer_1000_900","lowest_level")
