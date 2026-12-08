@@ -1,0 +1,20 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -202,11 +202,11 @@
+           CAPED = NaN; TOB = NaN; LNB = NaN; IFLAG = 3;
+           return
+       end
+-      % tcpyPI excludes the first level nearest 50 hPa and all later levels.
+-      [~, nearest] = min(abs(P - 50));
+-      P = P(first:nearest-1);
+-      T = T(first:nearest-1);
+-      R = R(first:nearest-1);
++      % Retain every level with pressure at or above 50 hPa.
++      kept = sum(P >= 50);
++      P = P(first:kept);
++      T = T(first:kept);
++      R = R(first:kept);
+       N = numel(P);
+       TVRDIF=zeros(1,N);
+ %

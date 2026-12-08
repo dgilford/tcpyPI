@@ -1,0 +1,64 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -331,11 +331,6 @@
+      end
+     end
+ %
+-%  ***  Begin loop to find NA, PA, and CAPE from reversible ascent ***
+-%
+-	NA=0.0;
+-	PA=0.0;
+-%
+ %   ***  Find maximum level of positive buoyancy, INB    ***
+ %
+ 	INB=JMIN;
+@@ -349,21 +344,17 @@
+         return
+     end    
+ %
+-%   ***  Find positive and negative areas and CAPE  ***
++%   ***   Accumulate signed buoyancy work from launch to the highest buoyant level   ***
+ %
+-    if INB > 1
+-        for J=(JMIN+1):INB
+-            PFAC=RD*(TVRDIF(J)+TVRDIF(J-1))*(P(J-1)-P(J))/(P(J)+P(J-1));
+-            PA=PA+ordered_max(PFAC,0.0);
+-            NA=NA-ordered_min(PFAC,0.0);
+-        end    
+-  
+-%   ***   Find area between parcel pressure and first level above it ***
+-%
+-        PMA=(PP+P(JMIN)) ;
+-        PFAC=RD*(PP-P(JMIN))/PMA;
+-        PA=PA+PFAC*ordered_max(TVRDIF(JMIN),0.0);
+-        NA=NA-PFAC*ordered_min(TVRDIF(JMIN),0.0);
++    P_LOWER = PP;
++    B_LOWER = 0;
++    WORK = 0;
++    for J = JMIN:INB
++        B_UPPER = TVRDIF(J);
++        WORK = WORK + RD * (B_LOWER + B_UPPER) * (P_LOWER - P(J)) / (P_LOWER + P(J));
++        P_LOWER = P(J);
++        B_LOWER = B_UPPER;
++    end
+ %
+ %   ***   Find residual positive area above INB and TO  ***
+ %
+@@ -379,14 +370,8 @@
+          (P(INB)-P(INB+1));
+        end
+ 
+-%
+-%   ***   Find CAPE  ***
+-%            
+-	 CAPED=PA+PAT-NA;
+-	 CAPED=ordered_max(CAPED,0.0);
+-    end
+-%
+-	return
++    CAPED = ordered_max(WORK + PAT, 0);
++    return
+ 
+ % Preserve a missing first argument in the scalar clips, as Python does.
+ function value = ordered_max(value, lower)
