@@ -355,7 +355,7 @@ def compute_pi_grid(
         )
 
     try:
-        ds = xr.open_dataset(in_path)
+        ds = xr.open_dataset(in_path, engine="h5netcdf")
     except Exception as exc:
         return _error(
             f"could not open input_nc as netCDF ({type(exc).__name__})",
@@ -397,7 +397,7 @@ def compute_pi_grid(
             return _error(f"PI calculation failed: {_exc_summary(exc)}")
 
         try:
-            out.to_netcdf(out_path)
+            out.to_netcdf(out_path, engine="h5netcdf")
         except Exception as exc:
             return _error(
                 f"could not write output_nc ({type(exc).__name__})",

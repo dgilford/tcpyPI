@@ -202,7 +202,7 @@ def test_compute_pi_grid_rejects_wrong_units(tmp_path):
     ds = xr.open_dataset(DATA_FILE)
     ds["sst"].attrs["units"] = "K"  # wrong on purpose; values unchanged
     bad_file = str(tmp_path / "bad_units.nc")
-    ds.to_netcdf(bad_file)
+    ds.to_netcdf(bad_file, engine="h5netcdf")
 
     out = mcp_server.compute_pi_grid(bad_file, str(tmp_path / "out.nc"))
     assert out["status"] == "error"
@@ -215,7 +215,7 @@ def test_compute_pi_grid_rejects_missing_units(tmp_path):
     ds = xr.open_dataset(DATA_FILE)
     del ds["r"].attrs["units"]
     bad_file = str(tmp_path / "no_units.nc")
-    ds.to_netcdf(bad_file)
+    ds.to_netcdf(bad_file, engine="h5netcdf")
 
     out = mcp_server.compute_pi_grid(bad_file, str(tmp_path / "out.nc"))
     assert out["status"] == "error"
@@ -275,7 +275,7 @@ def test_compute_pi_grid_root_jail_rejects_output_escape(tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()
     inside = str(root / "in.nc")
-    xr.open_dataset(DATA_FILE).to_netcdf(inside)
+    xr.open_dataset(DATA_FILE).to_netcdf(inside, engine="h5netcdf")
 
     monkeypatch.setenv("TCPYPI_MCP_ROOT", str(root))
     # output aims outside the jail (a sibling of root)
@@ -287,7 +287,7 @@ def test_compute_pi_grid_root_jail_rejects_output_escape(tmp_path, monkeypatch):
 def test_compute_pi_grid_root_jail_allows_within(tmp_path, monkeypatch):
     xr = pytest.importorskip("xarray")
     inside = str(tmp_path / "in.nc")
-    xr.open_dataset(DATA_FILE).to_netcdf(inside)
+    xr.open_dataset(DATA_FILE).to_netcdf(inside, engine="h5netcdf")
 
     monkeypatch.setenv("TCPYPI_MCP_ROOT", str(tmp_path))
     out = mcp_server.compute_pi_grid(inside, str(tmp_path / "out.nc"))
