@@ -1,0 +1,74 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -247,11 +247,6 @@
+       S=(CPD+RP*CL)*log(TP)-RD*log(PP-EVP)+...
+          ALV*RP./TP-RP*RV*log(RH);            
+ %
+-%   ***  Find lifted condensation pressure, PLCL   ***
+-%     
+-	CHI=TP/(1669.0-122.0*RH-TP);
+-	PLCL=PP*(RH^CHI);
+-%
+ %   ***  Begin updraft loop   ***
+ %
+ 	NCMAX=0;
+@@ -262,21 +257,29 @@
+         return
+     end
+     for J=JMIN:N,
+-%
+-%    ***  Parcel quantities below lifted condensation level   ***
+-%	 
+-     if P(J) >= PLCL
+-	  TG=TP*(P(J)./PP)^(RD/CPD);
+-	  RG=RP;
+-%
+-%   ***   Calculate buoyancy   ***
+-%  
+-	  TLVR=TG*(1.+RG/EPS)./(1.+RG);
+-	  TVRDIF(J)=TLVR-T(J).*(1.+R(J)/EPS)/(1+R(J));
++     if P(J) == PP
++      TG = TP;
++      RG = RP;
+      else
++      EVP_J = RP * P(J) / (EPS + RP);
++      LOG_E = log(EVP_J / 6.112);
++      TC = 243.5 * LOG_E / (17.67 - LOG_E);
++      TG = TC + 273.15;
++      SG = (CPD + RP*CL)*log(TG) - RD*log(P(J) - EVP_J) + (ALV0 + CPVMCL*TC)*RP/TG;
++      if S >= SG
++       STEP = (S - SG) * TG / (CPD + RP*CPV);
++       while abs(STEP) > 1e-10
++        TG = TG + STEP;
++        TC = TG - 273.15;
++        SG = (CPD + RP*CL)*log(TG) - RD*log(P(J) - EVP_J) + (ALV0 + CPVMCL*TC)*RP/TG + RP*RV*(17.67*TC/(243.5 + TC) - LOG_E);
++        STEP = (S - SG) * TG / (CPD + RP*CPV);
++       end
++       TG = TG + STEP;
++       RG = RP;
++      else
++%
++%   ***  Parcel quantities above saturation  ***
+ %
+-%   ***  Parcel quantities above lifted condensation level  ***
+-%	 
+ 	  TGNEW=T(J);          
+ 	  TJC=T(J)-273.15; 
+ 	  ES=6.112*exp(17.67*TJC/(243.5+TJC));
+@@ -322,13 +325,14 @@
+        end
+ %       
+        NCMAX=max(NC,NCMAX);
++      end
++     end
+ %
+ %   *** Calculate buoyancy   ***
+ %
+       RMEAN=SIG*RG+(1-SIG)*RP;
+ 	  TLVR=TG*(1.+RG/EPS)/(1.+RMEAN);
+ 	  TVRDIF(J)=TLVR-T(J)*(1.+R(J)/EPS)/(1.+R(J));
+-     end
+     end
+ %
+ %   ***   Accumulate signed buoyancy work from launch to each crossing   ***
