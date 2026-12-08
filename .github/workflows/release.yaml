@@ -21,9 +21,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: hynek/build-and-inspect-python-package@67230f7b8410ae0052b39c1efc89d89fff43ff10  # v3.0.2
+        id: baipp
         with:
           # Prove that the packages were built in the context of this workflow.
           attest-build-provenance-github: true
+      - name: Check that the package version matches the release tag
+        # hatch-vcs takes the version from a tag on the built commit. If another version
+        # tag points at the same commit, it can use that one instead: the v1.4.2 release
+        # was published to PyPI as 1.4.1. Fail here so that nothing is published.
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ steps.baipp.outputs.package_version }}
+        run: |
+          if [ "$VERSION" != "${TAG#v}" ]; then
+            echo "::error::Built version $VERSION does not match release tag $TAG. Check for other version tags on this commit."
+            exit 1
+          fi
+          echo "Built version $VERSION matches release tag $TAG."
 
   publish-package:
     # Don't publish from forks
