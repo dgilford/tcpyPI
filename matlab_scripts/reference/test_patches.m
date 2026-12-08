@@ -1,6 +1,6 @@
 % Run by test_patches.sh in a directory containing a single patched routine.
 args = argv();
-stage = str2double(args{1});
+stage = sscanf(args{1}, '%d');
 
 % tcpyPI's example (hPa, degC, g/kg) with a cold upper sounding. A level at
 % 55 hPa distinguishes the strict cutoffs. The 55/45 tie drops 55 in v1.0.
@@ -71,7 +71,7 @@ if stage >= 7
     [pm, vm, pi_to, pi_lnb, pi_flag] = pcmin(6, 1010, p, t-273.15, 1000*r);
     assert(w, 0);
     assert([pm vm], [1010 0]);
-    if stage == 12
+    if stage >= 12
         assert(all(isnan([to lnb pi_to pi_lnb])));
         assert([flag pi_flag], [4 1]);
     else
@@ -102,4 +102,4 @@ if stage >= 7
         assert([w to lnb flag], [0 310 0 2]);
     end
 end
-fprintf('PI patch stage %02d passed\n', stage);
+fprintf('PI patch stage %s passed\n', args{1});
