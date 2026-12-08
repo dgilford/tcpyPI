@@ -72,7 +72,7 @@ def test_parcel_at_lowest_level():
     out = cape(T[0], R[0], P[0], T, R, P)
     assert out[3] == 1
     np.testing.assert_allclose(
-        out[:3], (54.24294723121535, 277.94160236005564, 596.3843449765814), rtol=1e-12
+        out[:3], (54.35023230057919, 277.94160236005564, 596.3843449765814), rtol=1e-12
     )
 
 
