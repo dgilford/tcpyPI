@@ -12,7 +12,7 @@ Full pyPI documentation, module validation, and sample code provided at:
 Download with the python Package index from the command line with:
    > pip install tcpypi
 
-Last updated 11/17/2026, v1.5
+Last updated 12/8/2026, v1.6
 
 Revision History:
   Revised on 9/24/2005 by K. Emanuel to fix convergence problems at high pressure
@@ -65,10 +65,10 @@ Revision History:
       the PI iteration can lock into a period-2 cycle (IFL=2).
     - cape(): IFLAG=4 is also returned when no candidate has positive work. pcmin.m reports
       zero CAPE with TOB and LNB at the highest buoyant level (IFLAG=1).
-  Revised 12/3/2026 (log-pressure CAPE):
+  Revised 12/3/2026 by B. Mares (log-pressure CAPE):
     - cape(): interpolate the launch environment and buoyancy crossings in log pressure.
       Integrate each whole or partial layer with its exact log-pressure depth.
-  Revised 12/4/2026:
+  Revised 12/4/2026 by B. Mares (v1.6):
     - pi(): removed the outflow_source argument. The saturated parcel (CAPE*) supplies TO and OTL.
     - cape(): retain sounding levels down to ptop (P >= ptop) instead of stopping before
       argmin(|P - ptop|) (GitHub issue #98).
