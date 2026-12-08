@@ -1,6 +1,6 @@
 % Run by test_patches.sh in a directory containing a single patched routine.
 args = argv();
-stage = sscanf(args{1}, '%d');
+stage = sscanf(args{1}, '%d');   % 13a and 13b share the v1.5.0 reference row
 
 % tcpyPI's example (hPa, degC, g/kg) with a cold upper sounding. A level at
 % 55 hPa distinguishes the strict cutoffs. The 55/45 tie drops 55 in v1.0.
