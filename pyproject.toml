@@ -78,8 +78,6 @@ only-include = [
   "README.md",
   "LICENSE",
   "CITATION.cff",
-  "AGENTS.md",
-  "CLAUDE.md",
 ]
 
 [tool.hatch.build.targets.wheel]

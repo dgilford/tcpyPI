@@ -9,7 +9,7 @@ Exposes six tools over the Model Context Protocol (stdio transport):
 5. ``genesis_potential_index`` — GPI (Emanuel & Nolan 2004 or Emanuel 2010).
 6. ``power_dissipation_index`` — Emanuel (2005) PDI from an intensity series.
 
-Design contract (see AGENTS.md): the server is I/O and validation only — every
+Design contract: the server is I/O and validation only — every
 number comes from the tested `tcpyPI` functions. Units are explicit and never
 silently converted; gridded inputs must carry matching netCDF ``units``
 attributes or the call fails with a structured error. Every result carries
