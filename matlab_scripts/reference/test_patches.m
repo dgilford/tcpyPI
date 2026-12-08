@@ -14,6 +14,7 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 % PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
 % rows pin the intermediate calculations, in patch order.
+% Row 18 matches Python commit 9ad9a3e.
 expected = [
     854.665521508870  96.707171595552  175.15  NaN
     848.005484379165  97.557502745632  175.15  NaN
@@ -33,6 +34,7 @@ expected = [
     854.292920400838  96.850530031175  175.15   60
     853.494478202224  96.958575175063  175.15   60
     853.494478202224  96.958575175063  175.15   60
+    853.494478202224  96.958575175063  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -44,13 +46,14 @@ assert([pm vm to lnb], expected(stage+1, :), 1e-9);
 assert(flag, 1);
 
 % Restore the published example's upper levels. Its outflow falls between
-% pressure levels, so both interpolated outputs can be checked against the tags.
-release = find([7 9 12] == stage);
+% pressure levels, so both interpolated outputs can be checked against Python.
+release = find([7 9 12 18] == stage);
 if ~isempty(release)
     published = [
         900.186494054823  82.490084792092  197.167491942121  84.912540289397
         900.203919456005  82.484545588136  197.166613554266  84.916932228672
         902.635827447016  82.171339998654  197.108013642698  85.209931786511
+        901.631699561672  82.440115915192  197.130817178054  83.761464649668
     ];
     [pm, vm, to, lnb, flag] = pcmin(30, 1010, [p(1:end-5) 70 50], ...
         [t(1:end-5) -73 -64], [r(1:end-5) 0.002 0.002]);
@@ -156,6 +159,23 @@ if stage >= 12
 end
 
 if stage >= 12
+    % The upper buoyant pocket is reached through enough negative work to
+    % cancel its gain. The lower peak wins once maximum work is selected (18).
+    [w, to, lnb, flag] = dry_parcel([4 4 -8 2 -2]);
+    [w2, to2, lnb2, flag2] = dry_parcel([-8 -8 -2 2 -2]);
+    if stage < 18
+        assert([w flag w2 flag2], [0 1 0 1]);
+        assert([to lnb], [to2 lnb2], 1e-9);
+        assert(lnb < 1000*exp(-0.3) && lnb > 1000*exp(-0.4));
+    else
+        assert(flag, 1);
+        assert(w > 0 && isfinite(to));
+        assert(lnb < 1000*exp(-0.1) && lnb > 1000*exp(-0.2));
+        assert([w2 to2 lnb2 flag2], [0 NaN NaN 4]);
+    end
+end
+
+if stage >= 12
     % Exercise the public PI guards and the parcel status returned to PI.
     p = [1000 900 800 700 500 300 200 100 50];
     t = [28 22 17 10 -5 -32 -50 -70 -56];  % degC
@@ -189,6 +209,26 @@ if stage >= 12
     [w, to, lnb, f] = cape(356, 0.74, 1000, [356 346 320 290], ...
         0.01*ones(1,4), [1000 950 900 50], 0);
     assert([w to lnb f], [0 356 1000 2]);
+end
+
+if stage >= 18
+    % A buoyant retained top can lose to an earlier crossing or win outright.
+    [w1, ~, lnb1, f1] = dry_parcel([4 4 -8 -4 1]);
+    [w2, ~, lnb2, f2] = dry_parcel([4 4 -8 12 12]);
+    assert([f1 f2], [1 1]);
+    assert(w2 > w1 && w1 > 0);
+    assert(lnb1 > 1000*exp(-0.2) && lnb1 < 1000*exp(-0.1));
+    assert(lnb2, 1000*exp(-0.4), 1e-9);
+
+    % A shallow, cool column clips the negative pressure term to zero.
+    [pm, v, to, lnb, f] = pcmin(10, 1012, [1000 975 950 50], ...
+        [12.6 10.2 9.1 -59], [8.1 6.6 6.1 0.003]);
+    assert([pm v to lnb f], [1012 0 NaN NaN 1]);
+
+    % This synthetic supersaturated surface inversion exhausts the 200 PI iterations.
+    [pm, v, to, lnb, f] = pcmin(28, 907, [1000 850 700 500 300 200 100 50], ...
+        [16 23 3 -36 -71 -85 -63 -86], [30 11.5 3.7 0.5 0 0 0 0]);
+    assert([pm v to lnb f], [NaN NaN NaN NaN 2]);
 end
 
 fprintf('PI patch stage %s passed\n', args{1});
