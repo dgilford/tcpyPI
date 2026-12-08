@@ -32,6 +32,7 @@ expected = [
     855.173307934309  96.630357092853  175.15   60
     854.292920400838  96.850530031175  175.15   60
     853.494478202224  96.958575175063  175.15   60
+    853.494478202224  96.958575175063  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -74,7 +75,12 @@ if stage >= 7
     [w, to, lnb, flag] = cape(300, 0.001, 990, t, r, p, 0);
     [pm, vm, pi_to, pi_lnb, pi_flag] = pcmin(6, 1010, p, t-273.15, 1000*r);
     assert(w, 0);
-    assert([pm vm], [1010 0]);
+    if stage < 17
+        assert([pm vm], [1010 0]);
+    else
+        % The boundary-layer parcel does a small amount of work near launch.
+        assert([pm vm], [1009.999999973019 0], 1e-10);
+    end
     if stage >= 12
         assert(all(isnan([to lnb pi_to pi_lnb])));
         assert([flag pi_flag], [4 1]);
@@ -122,6 +128,9 @@ function [w, to, lnb, flag] = dry_parcel(b)
 end
 
 if stage >= 12
+    % A deep crossing (0.25) exercises log-pressure interpolation (14), exact
+    % layer depth (15), and launch buoyancy (16); shallow crossings (0.05, 0.15)
+    % enter at stage 17 with log-pressure quadrature already active.
     x = (0:4) * 0.1;
     [w, to, lnb, flag] = dry_parcel(4*(1-x/0.25));
     assert(flag, 1);
@@ -131,6 +140,18 @@ if stage >= 12
     end
     if stage >= 16
         assert(w, 0.5*287.04*4*0.25, 1e-9);
+    end
+
+    for zero = [0.05 0.15]
+        [w, to, lnb, flag] = dry_parcel(4*(1-x/zero));
+        if stage < 17
+            assert([w to lnb flag], [0 NaN NaN 4]);
+        else
+            assert(flag, 1);
+            assert(isfinite(to));
+            assert(lnb, 1000*exp(-zero), 1e-9);
+            assert(w, 0.5*287.04*4*zero, 1e-9);
+        end
     end
 end
 
