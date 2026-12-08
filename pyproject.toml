@@ -1,12 +1,11 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling", "hatch-vcs", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
 [project]
 name = "tcpyPI"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "tcpyPI: Tropical cyclone potential intensity calculations in Python"
-readme = "README.md"
 requires-python = ">=3.7"
 license = {file = "LICENSE" }
 authors = [
@@ -28,7 +27,35 @@ Download = "https://github.com/dgilford/tcpyPI"
 
 # Configure hatch-vcs to extract version information from version control (e.g. Git tags)
 [tool.hatch.version]
-source = "vcs" 
+source = "vcs"
+
+# Relative links in README.md break when rendered on PyPI.
+# hatch-fancy-pypi-readme fixes this by replacing the relative links with
+# absolute links to GitHub.
+# <https://github.com/hynek/hatch-fancy-pypi-readme>
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+# Image links should go to the raw content on GitHub
+# <https://stackoverflow.com/a/46875147>
+pattern = '\[(.*?)\]\((?:\./)?((?!https?://)\S+\.(png|jpe?g|svg|gif))\)'
+replacement = '[\1](https://raw.githubusercontent.com/dgilford/tcpyPI/main/\g<2>)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+# Handle also HTML image tags
+pattern = '''(<img\b[^>]*\bsrc=)(['"])(?:\./)?((?!https?://)[^'"]+)(['"][^>]*>)'''
+replacement = '\g<1>\g<2>https://raw.githubusercontent.com/dgilford/tcpyPI/main/\g<3>\g<4>'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+# Remaining non-image relative links map to the normal absolute GitHub URL.
+# Leave mailto: links and in-page #anchors alone.
+# <https://stackoverflow.com/a/46875147>
+pattern = '\[(.*?)\]\((?:\./)?((?!https?://|mailto:|#)\S+)\)'
+replacement = '[\1](https://github.com/dgilford/tcpyPI/tree/main/\g<2>)'
 
 [tool.hatch.build.targets.sdist]
 only-include = [
