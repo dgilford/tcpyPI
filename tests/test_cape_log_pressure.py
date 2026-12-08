@@ -19,8 +19,8 @@ def _dry_column(x, b, between_levels=False):
         # line in log pressure from x[1] through x[0] to the level below.
         P[0] = PP * np.exp(x[1])
         T[0] = 2 * T[0] - T[1]
-    # The last entry marks ptop and is excluded from the ascent.
-    P = np.append(P, 100.0)
+    # A level strictly below ptop is excluded from the ascent.
+    P = np.append(P, 90.0)
     T = np.append(T, T[-1])
     return TP, RP, PP, T, np.full_like(T, RP), P
 
