@@ -29,6 +29,7 @@ expected = [
     855.178565324025  96.641829650860  175.15   60
     855.178565324025  96.641829650860  175.15   60
     855.178565324025  96.641829650860  175.15   60
+    855.173307934309  96.630357092853  175.15   60
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -101,6 +102,30 @@ if stage >= 7
         assert(flag, 3);
     else
         assert([w to lnb flag], [0 310 0 2]);
+    end
+end
+
+% Prescribe buoyancy (density-temperature difference in K) along an unsaturated
+% ascent at x = log(PP/P). Sounding levels bracket the launch at x = 0.
+function [w, to, lnb, flag] = dry_parcel(b)
+    x = (0:numel(b)-1) * 0.1;
+    tp = 300; rp = 1e-5; pp = 1000;
+    p = pp * exp(-x);
+    t = tp * (p/pp).^(287.04/1005.7) - b * (1+rp)/(1+rp/(287.04/461.5));
+    p(1) = pp * exp(x(2));
+    t(1) = 2*t(1) - t(2);   % extend the environment linearly through launch
+    p(end+1) = 49;           % excluded by the cutoff
+    t(end+1) = t(end);
+    [w, to, lnb, flag] = cape(tp, rp, pp, t, rp*ones(size(p)), p, 0);
+end
+
+if stage >= 12
+    x = (0:4) * 0.1;
+    [w, to, lnb, flag] = dry_parcel(4*(1-x/0.25));
+    assert(flag, 1);
+    assert(isfinite(to));
+    if stage >= 14
+        assert(lnb, 1000*exp(-0.25), 1e-9);
     end
 end
 
