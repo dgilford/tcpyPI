@@ -367,8 +367,15 @@ def compute_pi_grid(
             [] if dim in ds else [dim]
         )
         if missing:
+            hint = ""
+            if "r" in missing and "q" in ds:
+                hint = (
+                    "; found 'q' instead. The grid tool needs the mixing ratio 'r' (g/kg): "
+                    "convert specific humidity with "
+                    "tcpyPI.utilities.specific_humidity_to_mixing_ratio and save it as 'r'"
+                )
             return _error(
-                f"input dataset is missing required variable(s) {missing}",
+                f"input dataset is missing required variable(s) {missing}{hint}",
                 parameter="input_nc",
             )
         for name, expected in (

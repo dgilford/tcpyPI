@@ -174,11 +174,11 @@ def test_pdi_invalid_units_is_structured_error():
 # ---------------------------------------------------------------------------
 
 
-def test_compute_pi_grid_round_trip(tmp_path):
+def test_compute_pi_grid_round_trip(tmp_path, sample_nc):
     xr = pytest.importorskip("xarray")
     out_file = str(tmp_path / "pi_out.nc")
 
-    out = mcp_server.compute_pi_grid(DATA_FILE, out_file)
+    out = mcp_server.compute_pi_grid(sample_nc, out_file)
     assert out["status"] == "success", out
     assert out["output_file"] == out_file
 
@@ -197,9 +197,8 @@ def test_compute_pi_grid_round_trip(tmp_path):
     assert out["provenance"]["settings"]["CKCD"] == 0.9
 
 
-def test_compute_pi_grid_rejects_wrong_units(tmp_path):
-    xr = pytest.importorskip("xarray")
-    ds = xr.open_dataset(DATA_FILE)
+def test_compute_pi_grid_rejects_wrong_units(tmp_path, sample_ds):
+    ds = sample_ds
     ds["sst"].attrs["units"] = "K"  # wrong on purpose; values unchanged
     bad_file = str(tmp_path / "bad_units.nc")
     ds.to_netcdf(bad_file, engine="h5netcdf")
@@ -210,9 +209,8 @@ def test_compute_pi_grid_rejects_wrong_units(tmp_path):
     assert "never converts" in out["message"]
 
 
-def test_compute_pi_grid_rejects_missing_units(tmp_path):
-    xr = pytest.importorskip("xarray")
-    ds = xr.open_dataset(DATA_FILE)
+def test_compute_pi_grid_rejects_missing_units(tmp_path, sample_ds):
+    ds = sample_ds
     del ds["r"].attrs["units"]
     bad_file = str(tmp_path / "no_units.nc")
     ds.to_netcdf(bad_file, engine="h5netcdf")
@@ -221,6 +219,14 @@ def test_compute_pi_grid_rejects_missing_units(tmp_path):
     assert out["status"] == "error"
     assert out["variable"] == "r"
     assert "no `units` attribute" in out["message"]
+
+
+def test_compute_pi_grid_q_without_r_points_to_conversion(tmp_path):
+    pytest.importorskip("xarray")
+    # The raw sample carries specific humidity q, not the mixing ratio r.
+    out = mcp_server.compute_pi_grid(DATA_FILE, str(tmp_path / "out.nc"))
+    assert out["status"] == "error"
+    assert "specific_humidity_to_mixing_ratio" in out["message"]
 
 
 def test_compute_pi_grid_missing_input_is_structured_error(tmp_path):
@@ -237,26 +243,24 @@ def test_compute_pi_grid_refuses_overwriting_input(tmp_path):
     assert out["parameter"] == "output_nc"
 
 
-def test_compute_pi_grid_refuses_existing_output_without_overwrite(tmp_path):
-    pytest.importorskip("xarray")
+def test_compute_pi_grid_refuses_existing_output_without_overwrite(tmp_path, sample_nc):
     out_file = str(tmp_path / "pi_out.nc")
 
-    first = mcp_server.compute_pi_grid(DATA_FILE, out_file)
+    first = mcp_server.compute_pi_grid(sample_nc, out_file)
     assert first["status"] == "success", first
 
     # a second call must not silently clobber the existing output
-    again = mcp_server.compute_pi_grid(DATA_FILE, out_file)
+    again = mcp_server.compute_pi_grid(sample_nc, out_file)
     assert again["status"] == "error"
     assert again["parameter"] == "output_nc"
     assert "already exists" in again["message"]
 
 
-def test_compute_pi_grid_overwrite_true_replaces_existing(tmp_path):
-    pytest.importorskip("xarray")
+def test_compute_pi_grid_overwrite_true_replaces_existing(tmp_path, sample_nc):
     out_file = str(tmp_path / "pi_out.nc")
 
-    assert mcp_server.compute_pi_grid(DATA_FILE, out_file)["status"] == "success"
-    again = mcp_server.compute_pi_grid(DATA_FILE, out_file, overwrite=True)
+    assert mcp_server.compute_pi_grid(sample_nc, out_file)["status"] == "success"
+    again = mcp_server.compute_pi_grid(sample_nc, out_file, overwrite=True)
     assert again["status"] == "success", again
 
 
@@ -270,12 +274,11 @@ def test_compute_pi_grid_root_jail_rejects_escape(tmp_path, monkeypatch):
     assert "TCPYPI_MCP_ROOT" in out["message"]
 
 
-def test_compute_pi_grid_root_jail_rejects_output_escape(tmp_path, monkeypatch):
-    xr = pytest.importorskip("xarray")
+def test_compute_pi_grid_root_jail_rejects_output_escape(tmp_path, monkeypatch, sample_ds):
     root = tmp_path / "root"
     root.mkdir()
     inside = str(root / "in.nc")
-    xr.open_dataset(DATA_FILE).to_netcdf(inside, engine="h5netcdf")
+    sample_ds.to_netcdf(inside, engine="h5netcdf")
 
     monkeypatch.setenv("TCPYPI_MCP_ROOT", str(root))
     # output aims outside the jail (a sibling of root)
@@ -284,10 +287,9 @@ def test_compute_pi_grid_root_jail_rejects_output_escape(tmp_path, monkeypatch):
     assert out["parameter"] == "output_nc"
 
 
-def test_compute_pi_grid_root_jail_allows_within(tmp_path, monkeypatch):
-    xr = pytest.importorskip("xarray")
+def test_compute_pi_grid_root_jail_allows_within(tmp_path, monkeypatch, sample_ds):
     inside = str(tmp_path / "in.nc")
-    xr.open_dataset(DATA_FILE).to_netcdf(inside, engine="h5netcdf")
+    sample_ds.to_netcdf(inside, engine="h5netcdf")
 
     monkeypatch.setenv("TCPYPI_MCP_ROOT", str(tmp_path))
     out = mcp_server.compute_pi_grid(inside, str(tmp_path / "out.nc"))

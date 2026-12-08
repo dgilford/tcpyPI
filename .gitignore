@@ -30,14 +30,12 @@ Thumbs.db
 !data/raw_sample_output.nc
 !data/full_sample_output.nc
 !data/era5_demo_subset.nc
-!data/matlab_pi_reference_2024.nc
 
-# Raw/intermediate ERA5 inputs (regenerate via data/download_era5*.py; never commit)
+# Raw/intermediate ERA5 inputs (never commit)
 data/era5_pl_monthlymeans_*.nc
 data/data_stream-*.nc
 
-# Legacy MERRA2-2004 data (deprecated; the repo is all-2024/Milton. Keep local
-# copies out of the repo.)
+# Local MERRA2-2004 output copies (keep out of the repo)
 data/*_2004.nc
 
 # Large external datasets (download locally, do not commit)

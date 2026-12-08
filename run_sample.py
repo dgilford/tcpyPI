@@ -20,12 +20,39 @@ if _SRC_DIR.is_dir():
 
 # load in pyPI modules
 from tcpyPI import pi_log_decomposition
-from tcpyPI.utilities import pi_diseq_resid, pi_efficiency
+from tcpyPI.utilities import pi_diseq_resid, pi_efficiency, specific_humidity_to_mixing_ratio
 from tcpyPI.xarray import pi_dataset
 
 # define the sample data locations
 datdir = "./data/"
 _FN = datdir + "sample_data.nc"
+
+
+def load_sample(fn=_FN):
+    """Open the MERRA-2 2004 sample and add the mixing ratio that tcpyPI expects.
+
+    The sample stores specific humidity ``q`` (g/kg). tcpyPI takes the water-vapor
+    mixing ratio, so this adds ``r = q / (1 - q)`` (g/kg) via
+    :func:`tcpyPI.utilities.specific_humidity_to_mixing_ratio`.
+
+    Parameters
+    ----------
+    fn : str
+        Path to the sample dataset.
+
+    Returns
+    -------
+    xarray.Dataset
+        The sample with an added ``r`` variable.
+    """
+    ds = xr.open_dataset(fn)
+    r = xr.apply_ufunc(specific_humidity_to_mixing_ratio, ds["q"])
+    r.attrs = {
+        "standard_name": "humidity_mixing_ratio",
+        "long_name": "Water Vapor Mixing Ratio",
+        "units": "g/kg",
+    }
+    return ds.assign(r=r)
 
 
 def run_sample_dataset(fn, dim="p", CKCD=0.9, outflow_source="cape_star"):
@@ -50,7 +77,7 @@ def run_sample_dataset(fn, dim="p", CKCD=0.9, outflow_source="cape_star"):
     """
 
     # open the sample data file
-    ds = xr.open_dataset(fn)
+    ds = load_sample(fn)
     # calculate PI over the whole dataset in one whole-field call (tcpyPI.xarray
     # wraps pi_field, a compiled multithreaded generalized ufunc, so no
     # `vectorize=True` per-column Python loop is needed)
