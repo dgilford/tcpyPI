@@ -27,7 +27,7 @@ If you use pyPI in your work, please cite **both** the paper and the software. T
 
 and
 
-> Gilford, D. M.: tcpyPI (pyPI): Tropical Cyclone Potential Intensity Calculations in Python. Zenodo. https://doi.org/10.5281/zenodo.3756005
+> Gilford, D. M. and Mares, B.: tcpyPI (pyPI): Tropical Cyclone Potential Intensity Calculations in Python. Zenodo. https://doi.org/10.5281/zenodo.3756005
 
 
 ## Full pyPI Description

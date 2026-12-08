@@ -15,6 +15,9 @@ authors:
     given-names: Daniel M.
     affiliation: "Climate Central"
     orcid: "https://orcid.org/0000-0003-2422-0887"
+  - family-names: Mares
+    given-names: Ben
+    orcid: "https://orcid.org/0000-0002-1036-0793"
 repository-code: "https://github.com/dgilford/tcpyPI"
 url: "https://github.com/dgilford/tcpyPI"
 license: MIT
