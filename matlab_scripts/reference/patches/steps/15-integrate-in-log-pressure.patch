@@ -1,0 +1,19 @@
+diff --git a/pcmin.m b/pcmin.m
+--- a/pcmin.m
++++ b/pcmin.m
+@@ -345,13 +345,13 @@
+         if J > JMIN+1 && B_LOWER > 0 && B_UPPER <= 0
+             fraction = B_LOWER / (B_LOWER - B_UPPER);
+             LNB = P(J) * exp((1 - fraction) * depth);
+-            peak = WORK + RD * B_LOWER * (P_LOWER - LNB) / (P_LOWER + LNB);
++            peak = WORK + 0.5 * RD * depth * fraction * B_LOWER;
+             CAPED = ordered_max(peak, 0);
+             TOB = T_LOWER + fraction * (T(J) - T_LOWER);
+             IFLAG = 1;
+         end
+ 
+-        WORK = WORK + RD * (B_LOWER + B_UPPER) * (P_LOWER - P(J)) / (P_LOWER + P(J));
++        WORK = WORK + 0.5 * RD * depth * (B_LOWER + B_UPPER);
+         P_LOWER = P(J);
+         B_LOWER = B_UPPER;
+         T_LOWER = T(J);
