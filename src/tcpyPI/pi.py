@@ -85,7 +85,20 @@ from . import utilities
 
 # define the function to calculate CAPE
 @njit()
-def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
+def cape(
+    TP,
+    RP,
+    PP,
+    T,
+    R,
+    P,
+    ascent_flag=0,
+    ptop=50,
+    miss_handle=1,
+    _sat_t_tol=0.001,
+    _unsat_t_tol=1e-10,
+    _max_iter=500,
+):
     """Calculate the CAPE of a parcel given parcel and environmental conditions.
 
     function [CAPED,TOB,LNB,IFLAG]= cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1)
@@ -266,7 +279,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
             if (S >= SG):
                 # Unsaturated (TG >= TSAT, RG = RP): invert entropy_S from saturation
                 STEP = (S - SG) * TG / (constants.CPD + RP * constants.CPV)
-                while np.abs(STEP) > 1e-10:
+                while np.abs(STEP) > _unsat_t_tol:
                     TG = TG + STEP
                     SG = utilities.entropy_S(TG, RP, P[j])
                     STEP = (S - SG) * TG / (constants.CPD + RP * constants.CPV)
@@ -275,7 +288,12 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
             else:
                 # Saturated (TG < TSAT, RG < RP): invert saturated entropy S
                 TG, RG, IFLAG = solve_temperature_from_entropy(
-                    S=S, P=P[j], RP=RP, T_initial=T[j]
+                    S=S,
+                    P=P[j],
+                    RP=RP,
+                    T_initial=T[j],
+                    _tol=_sat_t_tol,
+                    _max_iter=_max_iter,
                 )
                 if IFLAG == 2:  # Did not converge
                     CAPED=0
@@ -339,7 +357,7 @@ def cape(TP,RP,PP,T,R,P,ascent_flag=0,ptop=50,miss_handle=1):
 
 
 @njit()
-def solve_temperature_from_entropy(S, P, RP, T_initial):
+def solve_temperature_from_entropy(S, P, RP, T_initial, _tol=0.001, _max_iter=500):
     """Compute the temperature corresponding to a given value for saturated entropy.
 
     For given pressure P and dry mixing ratio RP, saturated entropy is a function
@@ -398,7 +416,7 @@ def solve_temperature_from_entropy(S, P, RP, T_initial):
     TG=0
 
     # loop until loop converges or bails out
-    while ((np.abs(TGNEW-TG)) > 0.001):
+    while ((np.abs(TGNEW-TG)) > _tol):
     
         # Parcel temperature and mixing ratio during this iteration
         TG=TGNEW
@@ -435,7 +453,7 @@ def solve_temperature_from_entropy(S, P, RP, T_initial):
         #
         #   ***   If the routine does not converge, set IFLAG=2 and bail out   ***
         #
-        if (NC > 500) or (ENEW > (P-1)):
+        if (NC > _max_iter) or (ENEW > (P-1)):
             IFLAG = 2  # Did not converge
             return TG, RG, IFLAG
         
@@ -460,6 +478,11 @@ def _pi_numba(
     V_reduc=0.8,
     ptop=50,
     miss_handle=1,
+    _pm_tol=0.5,
+    _np_max=200,
+    _sat_t_tol=0.001,
+    _unsat_t_tol=1e-10,
+    _cape_max_iter=500,
 ):
     """Internal Numba-compiled implementation for :func:`tcpyPI.pi`."""
 
@@ -514,7 +537,20 @@ def _pi_numba(
     TP=T[NK]
     RP=R[NK]
     PP=P[NK]
-    result = cape(TP,RP,PP,T,R,P,ascent_flag,ptop,miss_handle)
+    result = cape(
+        TP,
+        RP,
+        PP,
+        T,
+        R,
+        P,
+        ascent_flag,
+        ptop,
+        miss_handle,
+        _sat_t_tol,
+        _unsat_t_tol,
+        _cape_max_iter,
+    )
     CAPEA = result[0]
     IFLAG = result[3]
     # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
@@ -536,7 +572,7 @@ def _pi_numba(
     T_NO_LNB=T[np.where(~np.isnan(T))[0][0]]
 
     # loop until convergence or bail out
-    while (np.abs(PNEW-PMOLD) > 0.5):
+    while (np.abs(PNEW-PMOLD) > _pm_tol):
         
         #
         #   ***  Find CAPE at radius of maximum winds   ***
@@ -545,7 +581,20 @@ def _pi_numba(
         PP=min([PM,1000.0])
         # find the mixing ratio with the average of the lowest level pressure and MSL
         RP=constants.EPS*R[NK]*MSL/(PP*(constants.EPS+R[NK])-R[NK]*MSL)
-        CAPEM, _, _, IFLAG = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
+        CAPEM, _, _, IFLAG = cape(
+            TP,
+            RP,
+            PP,
+            T,
+            R,
+            P,
+            ascent_flag,
+            ptop,
+            miss_handle,
+            _sat_t_tol,
+            _unsat_t_tol,
+            _cape_max_iter,
+        )
         # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
         if (IFLAG != 1) and (IFLAG != 4):
             IFL=int(IFLAG)
@@ -557,7 +606,20 @@ def _pi_numba(
         TP=SSTK
         PP=min([PM,1000.0])
         RP=utilities.rv(ES0,PP)
-        CAPEMS, TO, OTL, IFLAG = cape(TP, RP, PP, T, R, P, ascent_flag, ptop, miss_handle)
+        CAPEMS, TO, OTL, IFLAG = cape(
+            TP,
+            RP,
+            PP,
+            T,
+            R,
+            P,
+            ascent_flag,
+            ptop,
+            miss_handle,
+            _sat_t_tol,
+            _unsat_t_tol,
+            _cape_max_iter,
+        )
         # if the CAPE function tripped a flag (other than 4, no LNB), set the output IFL to it
         if (IFLAG != 1) and (IFLAG != 4):
             IFL=int(IFLAG)
@@ -599,7 +661,7 @@ def _pi_numba(
         #
         #   ***   If the routine does not converge, set IFL=2 and return missing PI   ***
         #
-        if (NP > 200)  or (PM < 400):
+        if (NP > _np_max)  or (PM < 400):
             VMAX=np.nan
             PMIN=np.nan
             IFL=2
@@ -638,6 +700,12 @@ def pi(
     V_reduc=0.8,
     ptop=50,
     miss_handle=1,
+    *,
+    _pm_tol=0.5,
+    _np_max=200,
+    _sat_t_tol=0.001,
+    _unsat_t_tol=1e-10,
+    _cape_max_iter=500,
 ):
     r"""Calculate maximum potential intensity given environmental conditions.
 
@@ -804,4 +872,9 @@ def pi(
         V_reduc=V_reduc,
         ptop=ptop,
         miss_handle=miss_handle,
+        _pm_tol=_pm_tol,
+        _np_max=_np_max,
+        _sat_t_tol=_sat_t_tol,
+        _unsat_t_tol=_unsat_t_tol,
+        _cape_max_iter=_cape_max_iter,
     )
