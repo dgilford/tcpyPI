@@ -14,7 +14,7 @@ r = [18 18 16 13 12 11 10 10 9 8 7 4 3 1.7 1.2 1.7 0.7 0.2 0.15 0.10 ...
 % PMIN, VMAX, TO, LNB. Rows 00/04 are the original routines. Rows 07/09/12
 % were checked against the unmodified v1.0/v1.3/v1.5.0 Python tags. Other
 % rows pin the intermediate calculations, in patch order.
-% Row 18 matches Python commit 9ad9a3e.
+% Rows 18–19 match Python commits 9ad9a3e and 07bd48f, respectively.
 expected = [
     854.665521508870  96.707171595552  175.15  NaN
     848.005484379165  97.557502745632  175.15  NaN
@@ -35,6 +35,7 @@ expected = [
     853.494478202224  96.958575175063  175.15   60
     853.494478202224  96.958575175063  175.15   60
     853.494478202224  96.958575175063  175.15   60
+    845.727163703431  99.119860876192  173.15   55
 ];
 if stage < 4
     [pm, vm, to, flag] = pcmin(30, 1010, p, t, r);
@@ -72,7 +73,7 @@ if stage >= 7
     end
 
     % A stable layer has zero parcel CAPE. PI still has a finite pressure and wind.
-    p = [1000 975 950 925 50];
+    p = [1000 975 950 925 49];
     t = 310 * ones(size(p));          % K
     r = 0.001 * ones(size(p));        % kg/kg
     [w, to, lnb, flag] = cape(300, 0.001, 990, t, r, p, 0);
