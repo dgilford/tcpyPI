@@ -435,140 +435,78 @@ def _declares_time(coord: Any) -> bool:
     )
 
 
-def _feature_roles(da: Any) -> tuple[bool, bool]:
-    """Return ``(is one profile, is a time series)`` by the CF ``cf_role`` coordinates of ``da``.
+class _VerticalAxes(NamedTuple):
+    """Dimensions left by column metadata and the subset explicitly declared as levels."""
 
-    A scalar coordinate with ``cf_role="profile_id"`` identifies a single profile (CF
-    discrete sampling geometries). ``cf_role="timeseries_id"`` with no profile identifier
-    identifies the time series of a station, whose observations run along time.
-    """
-    roles = {_attr_text(coord.attrs, "cf_role").lower(): coord.ndim for coord in da.coords.values()}
-    return roles.get("profile_id") == 0, "timeseries_id" in roles and "profile_id" not in roles
+    possible: list[Any]
+    declared: list[Any]
+    scalar_level: Any | None
 
+    @property
+    def candidates(self) -> list[Any]:
+        return self.declared or self.possible
 
-def _auxiliary_coords_along(da: Any, dim: Any) -> list[Any]:
-    """The one-dimensional coordinates of ``da`` along ``dim`` other than its index."""
-    return [c for name, c in da.coords.items() if name != dim and c.dims == (dim,)]
-
-
-def _can_be_vertical(da: Any, dim: Any, *, discovery: bool = True) -> bool:
-    """Return whether dimension ``dim`` of ``da`` can be the vertical of a sounding.
-
-    Time, ensemble, horizontal and cell-bounds dimensions cannot, by their name or by what
-    their coordinate declares. A dimension with neither a declaration nor a level name is
-    described by its auxiliary coordinates: the latitude, the time or the identifier of each
-    station, profile or record makes it run over columns or observations. Those of a declared
-    level axis do not, where they are the drift of a sonde, and neither do those of a single
-    identified profile (a scalar ``cf_role="profile_id"`` coordinate). In the identified time
-    series of a station (``cf_role="timeseries_id"``) the dimension that carries the time is
-    not the vertical, even when it is indexed by the pressure measured at each time.
-
-    While variables are being discovered, a dimension of length one (a 2 m field keeps a
-    ``height`` of that length) or labelled with strings cannot be the vertical either; these
-    two screens do not apply once the variables are settled (``discovery=False``), where
-    :func:`_identify_vertical_dim` weighs them.
-    """
-    if str(dim).lower() in _NON_VERTICAL_DIM_NAMES or (discovery and da.sizes[dim] < 2):
-        return False
-    auxiliary = _auxiliary_coords_along(da, dim)
-    one_profile, time_series = _feature_roles(da)
-    index = da.coords[dim] if dim in da.coords else None
-    if index is not None:
-        if _has_vertical_axis_attrs(index):
-            return True
-        if _declares_non_vertical(index) or (discovery and index.dtype.kind not in "iuf"):
-            return False
-    if time_series and any(_declares_time(c) for c in auxiliary):
-        return False
-    if index is not None and _declares_vertical(index):
-        return True
-    if str(dim).lower() in _VERTICAL_DIM_NAMES or one_profile:
-        return True
-    return not any(
-        _declares_non_vertical(c) or str(c.name).lower() in _NON_VERTICAL_DIM_NAMES
-        for c in auxiliary
-    )
-
-
-def _is_marked_vertical(da: Any, dim: Any) -> bool:
-    """Return whether ``dim`` of ``da`` is declared vertical.
-
-    Its coordinate declares it, its name is a level name, or an auxiliary coordinate along it
-    carries CF ``axis="Z"`` or ``positive`` (the level axis after ``swap_dims``). The
-    altitude of each station carries those too, so a dimension that cannot be the vertical
-    is not marked by them.
-    """
-    if not _can_be_vertical(da, dim, discovery=False):
-        return False
-    if dim in da.coords and _declares_vertical(da.coords[dim]):
-        return True
-    return str(dim).lower() in _VERTICAL_DIM_NAMES or any(
-        _has_vertical_axis_attrs(c) for c in _auxiliary_coords_along(da, dim)
-    )
-
-
-def _prefer_marked_vertical(da: Any, dims: list[Any]) -> list[Any]:
-    """Narrow several candidate dimensions to those declared vertical, when there are any."""
-    marked = [d for d in dims if _is_marked_vertical(da, d)] if len(dims) > 1 else []
-    return marked or dims
-
-
-def _vertical_dims(da: Any, horiz_dims: set[Any]) -> list[Any]:
-    """Dimensions of ``da`` that are not horizontal and can be the vertical of a sounding.
-
-    A dimension declared vertical (CF ``axis="Z"``, ``positive``, a level name) takes
-    precedence over undeclared ones, so surface fields without the horizontal dimensions of
-    the profiles (scalars broadcast over a grid) do not leave the choice open.
-    """
-    dims = [d for d in da.dims if d not in horiz_dims and _can_be_vertical(da, d)]
-    return _prefer_marked_vertical(da, dims)
-
-
-def _evidence_of_another_vertical(t_da: Any, vdim: Any, eligible: list[Any]) -> str | None:
-    """Say what tells that the vertical of ``t_da`` is not its undeclared dimension ``vdim``.
-
-    Another dimension is declared vertical, or ``t`` carries a scalar vertical coordinate.
-    The latter is what ``isel`` leaves of the level axis: ``t`` is then one level, and its
-    other dimensions run over columns. A scalar surface, sea-level or reference pressure is
-    not a level, and neither is the elevation of the surface (``surface_altitude``).
-    """
-    if _is_marked_vertical(t_da, vdim):
-        return None
-    for dim in eligible:
-        if dim != vdim and _is_marked_vertical(t_da, dim):
-            return f"'t' has the vertical dimension {dim!r}"
-    for name, coord in t_da.coords.items():
-        if coord.ndim != 0 or name in t_da.dims or _describes_the_surface(coord.attrs):
-            continue
-        if _declares_vertical(coord) or str(name).lower() in _VERTICAL_DIM_NAMES:
+    def conflict(self, dim: Any) -> str | None:
+        if dim in self.declared:
+            return None
+        if self.declared:
+            return f"'t' has the vertical dimension {self.declared[0]!r}"
+        if self.scalar_level is not None:
             return (
-                f"'t' carries the scalar vertical coordinate {name!r}, as one level of a "
-                f"sliced dataset does (drop {name!r} if it does not belong to 't')"
+                f"'t' carries the scalar vertical coordinate {self.scalar_level!r}, as one level "
+                f"of a sliced dataset does (drop {self.scalar_level!r} if unrelated to 't')"
             )
-    return None
+        return None
 
 
-def _has_vertical_dim(var: Any, horiz_dims: set[Any]) -> bool:
-    return bool(_vertical_dims(var, horiz_dims))
+def _vertical_axes(da: Any, horiz_dims: set[Any]) -> _VerticalAxes:
+    """Classify dimensions from CF metadata, independently of profile length or index dtype."""
+    possible, declared = [], []
+    roles = [(c.dims, _attr_text(c.attrs, "cf_role").lower()) for c in da.coords.values()]
+    one_profile = ((), "profile_id") in roles
+    station_series = any(role == "timeseries_id" for _, role in roles) and not any(
+        role == "profile_id" for _, role in roles
+    )
+    for dim in da.dims:
+        if dim in horiz_dims or str(dim).lower() in _NON_VERTICAL_DIM_NAMES:
+            continue
+        along = [c for c in da.coords.values() if c.dims == (dim,)]
+        index = da.coords[dim] if dim in da.coords else None
+        # A feature identifier indexes distinct instances, even when measured pressure
+        # is their index. A station's samples through time have the same restriction.
+        if any(dims == (dim,) and role for dims, role in roles):
+            continue
+        if station_series and any(_declares_time(c) for c in along):
+            continue
+        if index is not None and _declares_non_vertical(index):
+            continue
+        level = str(dim).lower() in _VERTICAL_DIM_NAMES or (
+            index is not None and _declares_vertical(index)
+        )
+        if (
+            not level
+            and not one_profile
+            and any(
+                _declares_non_vertical(c) or str(c.name).lower() in _NON_VERTICAL_DIM_NAMES
+                for c in along
+            )
+        ):
+            continue
+        possible.append(dim)
+        if level or any(_has_vertical_axis_attrs(c) for c in along):
+            declared.append(dim)
 
-
-def _open_vertical_dims(t_da: Any, horiz_dims: set[Any]) -> list[Any]:
-    """Dimensions of a settled ``t`` that can be its vertical, whatever their length or labels."""
-    return [
-        d for d in t_da.dims if d not in horiz_dims and _can_be_vertical(t_da, d, discovery=False)
-    ]
-
-
-def _vertical_dims_of_t(t_da: Any, horiz_dims: set[Any]) -> list[Any]:
-    """Candidate vertical dimensions of a settled ``t``, for finding its pressure and humidity.
-
-    Those of the search (:func:`_vertical_dims`) when there are any. A ``t`` named by the
-    caller may have none: its level axis is one level long (``isel(lev=[0])``) or labelled
-    with strings. The dimensions that can still be the vertical then stand in, so the same
-    variables are found as on the full, numbered axis.
-    """
-    found = _vertical_dims(t_da, horiz_dims)
-    return found or _prefer_marked_vertical(t_da, _open_vertical_dims(t_da, horiz_dims))
+    scalar_level = next(
+        (
+            name
+            for name, coord in da.coords.items()
+            if coord.ndim == 0
+            and not _describes_the_surface(coord.attrs)
+            and (str(name).lower() in _VERTICAL_DIM_NAMES or _declares_vertical(coord))
+        ),
+        None,
+    )
+    return _VerticalAxes(possible, declared, scalar_level)
 
 
 def _da_has_pressure_units(da: Any, *, allow_1d_coord_inference: bool = False) -> bool:
@@ -666,20 +604,27 @@ def _matches_field(rule: _FieldRule, name: str, var: Any, horiz_dims: set[Any]) 
     name_low = name.lower()
     if name_low in rule.excluded_names:
         return False
-    if rule.profile and (not _has_vertical_dim(var, horiz_dims) or _is_perturbation_var(var.attrs)):
-        return False
     std = _norm_std_name(var.attrs)
     if std is not None:
-        # An explicit CF standard_name overrides variable-name and GRIB aliases.
-        return std in rule.cf_names or (name_low in rule.names and std in rule.alias_cf_names)
-    grib_short = _attr_text(var.attrs, "GRIB_shortName").lower()
-    return name_low in rule.names or grib_short in rule.grib_short_names
+        matches = std in rule.cf_names or (name_low in rule.names and std in rule.alias_cf_names)
+    else:
+        grib_short = _attr_text(var.attrs, "GRIB_shortName").lower()
+        matches = name_low in rule.names or grib_short in rule.grib_short_names
+    if not matches or not rule.profile:
+        return matches
+    if _is_perturbation_var(var.attrs):
+        return False
+    axes = _vertical_axes(var, horiz_dims)
+    return any(
+        var.sizes[d] >= 2
+        and (d in axes.declared or d not in var.coords or var.coords[d].dtype.kind in "iuf")
+        for d in axes.candidates
+    )
 
 
 def _classify_humidity(
     name: str,
     var: Any,
-    horiz_dims: set[Any],
     assume_si_units: bool,
     t_vertical: list[Any],
     grid_dims: set[Any],
@@ -691,12 +636,7 @@ def _classify_humidity(
     grid of ``t`` and the surface fields (``grid_dims``): the humidity of other stations,
     with a dimension of its own, would be paired with every column of ``t``.
     """
-    if not set(var.dims) <= grid_dims:
-        return None
-    if t_vertical:
-        if not any(d in var.dims for d in t_vertical):
-            return None
-    elif not _has_vertical_dim(var, horiz_dims):
+    if not set(var.dims) <= grid_dims or not any(d in var.dims for d in t_vertical):
         return None
     std = _norm_std_name(var.attrs)
     units_str = _norm_units(var.attrs)
@@ -727,14 +667,14 @@ def _classify_humidity(
 
 
 def _detect_humidity(
-    ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool
+    ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool, axes: _VerticalAxes
 ) -> tuple[str, _HumidityKind]:
     """Return ``(name, kind)`` of the single humidity profile variable in ``ds``."""
     found: dict[_HumidityKind, list[str]] = {"mixing_ratio": [], "specific_humidity": []}
-    t_vertical = _vertical_dims_of_t(t_da, horiz_dims)
+    t_vertical = axes.candidates
     grid_dims = set(t_da.dims) | horiz_dims
     for k, var in ds.data_vars.items():
-        kind = _classify_humidity(str(k), var, horiz_dims, assume_si_units, t_vertical, grid_dims)
+        kind = _classify_humidity(str(k), var, assume_si_units, t_vertical, grid_dims)
         if kind is not None:
             found[kind].append(str(k))
     mr_cands = found["mixing_ratio"]
@@ -759,7 +699,7 @@ def _detect_humidity(
 
 
 def _pressure_candidates(
-    ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool
+    ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool, axes: _VerticalAxes
 ) -> list[str]:
     """Return the candidate pressure coordinates / per-column pressure variables in ``ds``.
 
@@ -780,10 +720,10 @@ def _pressure_candidates(
     checks; a 1-D variable known by its name alone must also hold values that look like Pa
     or hPa of a sounding that starts near the surface.
     """
-    extra_dims = _vertical_dims_of_t(t_da, horiz_dims)
+    extra_dims = axes.candidates
     bounds = _bounds_variable_names(ds)
     grid_dims = set(t_da.dims) | horiz_dims
-    open_dims = _open_vertical_dims(t_da, horiz_dims)
+    open_dims = axes.possible
 
     def reads_as_pressure(da: Any, *, by_values: bool) -> bool:
         if _da_has_pressure_units(da, allow_1d_coord_inference=assume_si_units and by_values):
@@ -803,10 +743,7 @@ def _pressure_candidates(
 
     def spans_the_vertical(var: Any) -> bool:
         if var.ndim == 1:  # names the vertical, unless the final choice would refuse it
-            return (
-                var.dims[0] in extra_dims
-                and _evidence_of_another_vertical(t_da, var.dims[0], open_dims) is None
-            )
+            return var.dims[0] in extra_dims and axes.conflict(var.dims[0]) is None
         return bool(extra_dims) and all(d in var.dims for d in extra_dims)
 
     by_std_name = [
@@ -840,9 +777,7 @@ def _pressure_candidates(
     # than one dimension could be it, counting those the search screens out for their length
     # or labels) the pressure is what settles it: every name and every variable that declares
     # ``air_pressure`` counts, and two are ambiguous.
-    settled = len(extra_dims) < 2 and (
-        len(open_dims) < 2 or all(_is_marked_vertical(t_da, d) for d in extra_dims)
-    )
+    settled = len(extra_dims) < 2 and (len(open_dims) < 2 or bool(axes.declared))
     by_lower = {str(k).lower(): str(k) for k in list(ds.coords) + list(ds.data_vars)}
     found: list[str] = []
     for low_name in _PRESSURE_COORD_NAMES:
@@ -857,7 +792,7 @@ def _pressure_candidates(
         if not reads_as_pressure(cand_da, by_values=True):
             continue
         if cand_da.ndim == 1:
-            if _evidence_of_another_vertical(t_da, cand_da.dims[0], open_dims) is not None:
+            if axes.conflict(cand_da.dims[0]) is not None:
                 continue  # the choice of the vertical dimension would refuse it
             hits = axis_or_fields(actual_name)
         elif any(d in open_dims for d in cand_da.dims):
@@ -931,6 +866,7 @@ def identify_dataset_variables(
     horiz_dims = set(sst_da.dims) | set(msl_da.dims)
     t_da = _resolve_field(t, "t", horiz_dims, "Pass t='<var>' explicitly.")
 
+    axes = _vertical_axes(t_da, horiz_dims)
     humidity_kind: _HumidityKind
     if mixing_ratio is not None:
         hum_da = _resolve_explicit(mixing_ratio, "mixing_ratio")
@@ -939,14 +875,14 @@ def identify_dataset_variables(
         hum_da = _resolve_explicit(specific_humidity, "specific_humidity")
         humidity_kind = "specific_humidity"
     else:
-        hum_name, humidity_kind = _detect_humidity(ds, t_da, horiz_dims, assume_si_units)
+        hum_name, humidity_kind = _detect_humidity(ds, t_da, horiz_dims, assume_si_units, axes)
         hum_da = ds[hum_name]
 
     if p is not None:
         p_da = _resolve_explicit(p, "p")
     else:
-        extra_dims = _vertical_dims_of_t(t_da, horiz_dims)
-        p_cands = _pressure_candidates(ds, t_da, horiz_dims, assume_si_units)
+        extra_dims = axes.candidates
+        p_cands = _pressure_candidates(ds, t_da, horiz_dims, assume_si_units, axes)
         p_hint = "Pass p='<coord_or_var>' explicitly."
         if any(d in ds.coords and _holds_nominal_levels(ds[d]) for d in extra_dims):
             p_hint = (
@@ -1056,8 +992,8 @@ def _identify_vertical_dim(sst_da: Any, msl_da: Any, p_da: Any, t_da: Any, hum_d
     winds across columns.
     """
     horiz_dims = set(sst_da.dims) | set(msl_da.dims)
-    eligible = _open_vertical_dims(t_da, horiz_dims)
-    shared = [d for d in eligible if d in hum_da.dims and d in p_da.dims]
+    axes = _vertical_axes(t_da, horiz_dims)
+    shared = [d for d in axes.possible if d in hum_da.dims and d in p_da.dims]
     all_dims = (
         f"sst={sst_da.dims}, msl={msl_da.dims}, p={p_da.dims}, t={t_da.dims}, "
         f"humidity={hum_da.dims}"
@@ -1080,12 +1016,12 @@ def _identify_vertical_dim(sst_da: Any, msl_da: Any, p_da: Any, t_da: Any, hum_d
             )
         shared = [vdim]
     elif len(shared) > 1:
-        shared = [d for d in shared if _is_marked_vertical(t_da, d)]
+        shared = [d for d in shared if d in axes.declared]
     if len(shared) != 1:
         raise ValueError(
             f"Could not uniquely determine vertical dimension from dims: {all_dims}. {declare}"
         )
-    against = _evidence_of_another_vertical(t_da, shared[0], eligible)
+    against = axes.conflict(shared[0])
     if against is not None:
         raise ValueError(
             f"The dimension {shared[0]!r} is not declared vertical and {against} ({all_dims}). "

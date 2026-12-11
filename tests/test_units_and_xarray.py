@@ -1790,6 +1790,16 @@ def test_xarray_cf_feature_identifiers_tell_a_profile_from_a_time_series(tmp_pat
     }
     station = dataset("record", 2, "P_AIR", station_coords, featureType="timeSeries")
     variants = [station, station.set_coords("P_AIR").swap_dims(record="P_AIR")]
+    indexed_station = variants[1]
+    pressure_index = indexed_station.P_AIR.assign_attrs(positive="down")
+    variants.extend(
+        [
+            indexed_station.assign_coords(P_AIR=pressure_index),
+            indexed_station.assign_coords(
+                profile=("P_AIR", ["P1", "P2"], {"cf_role": "profile_id"})
+            ),
+        ]
+    )
     if importlib.util.find_spec("h5netcdf") is not None:
         variants[1].to_netcdf(tmp_path / "station.nc", engine="h5netcdf")
         variants.append(xr.open_dataset(tmp_path / "station.nc", engine="h5netcdf").load())
@@ -1877,6 +1887,23 @@ def test_xarray_a_named_t_on_one_level_or_on_labelled_levels_finds_the_same_fiel
             assert np.all(np.isnan(out))
         else:
             np.testing.assert_array_equal(out, expected)
+
+    # A column dimension that the scalar surface fields omit cannot outrank the level
+    # axis, even if a shared humidity profile and pressure vector only carry that axis.
+    columns = _scalar_surface_grid(xr, ("column", "lev")).drop_vars(["PMID", "q"])
+    columns["p_air"] = ("lev", fx.p, {"units": "Pa", "standard_name": "air_pressure"})
+    columns["hus"] = ("lev", fx.r, specific)
+    for variant in (
+        columns,
+        columns.assign_coords(lev=[f"L{i}" for i in range(fx.p.size)]),
+        columns.isel(lev=[0]),
+    ):
+        found = xr_pi.identify_dataset_variables(variant, **names)
+        assert (found["p"].name, found["humidity"].name) == ("p_air", "hus")
+        expected_output = xr_pi.potential_intensity(
+            variant, p="p_air", specific_humidity="hus", **names
+        )
+        xr.testing.assert_identical(xr_pi.potential_intensity(variant, **names), expected_output)
 
     # A pressure axis that declares itself is still the pressure when one level is left.
     axis = {"units": "Pa", "standard_name": "air_pressure", "axis": "Z"}
