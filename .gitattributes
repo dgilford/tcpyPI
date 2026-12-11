@@ -3,3 +3,6 @@ matlab_scripts/pcmin_2017.m -text
 # Replay uses LF and matches pcmin_2016.m after patch 04.
 matlab_scripts/pcmin_2016.m text eol=lf
 matlab_scripts/reference/patches/steps/*.patch text eol=lf -whitespace
+pixi.lock linguist-generated=true
+# The corpus round-trip test compares this file byte-for-byte.
+tests/data/exotic_soundings.json text eol=lf
