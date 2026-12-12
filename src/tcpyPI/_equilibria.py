@@ -344,9 +344,11 @@ def highest_equilibrium(
         tiny = w <= _SWEEP_MIN_CELL_PA
         decreasing = False
         if tiny or w <= w_slope:
-            n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(c, d, ctx)
+            n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(
+                c, d, ctx, allow_switch=w <= _SWEEP_SWITCH_CELL_PA
+            )
             smooth = n == 1
-            if n == 2 and w <= _SWEEP_SWITCH_CELL_PA:
+            if n == 2:
                 tier = TIER_EXCEPTIONAL
                 if not have_d:
                     evals += 1
@@ -518,9 +520,11 @@ def lowest_equilibrium(
         decreasing = False
         monotone = False  # F is known not to turn back inside the cell
         if tiny or w <= w_slope:
-            n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(a, e, ctx)
+            n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(
+                a, e, ctx, allow_switch=w <= _SWEEP_SWITCH_CELL_PA
+            )
             smooth = n == 1
-            if n == 2 and w <= _SWEEP_SWITCH_CELL_PA:
+            if n == 2:
                 tier = TIER_EXCEPTIONAL
                 if not have_a:
                     evals += 1

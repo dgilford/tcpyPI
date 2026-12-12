@@ -27,16 +27,10 @@ from ._parcel_bounds import (
 )
 from ._parcel_slopes import (
     Side,
-    _parcel_slope_bounds_by_block,
     parcel_cape_slope_bounds,
 )
-from .parcel import (
-    Environment,
-)
-from .thermodynamics import (
-    density_temperature,
-    mixing_ratio,
-)
+from .parcel import Environment
+from .thermodynamics import density_temperature, mixing_ratio
 
 if TYPE_CHECKING:
     from ._column import ColumnContext, KernelOptions
@@ -167,7 +161,7 @@ def exact_g_interval_bounds(a: float, b: float, ctx: ColumnContext) -> tuple[flo
 @njit
 def g_slope_bounds(a: float, b: float, ctx: ColumnContext) -> tuple[float, float, bool]:
     """Enclose ``G'(p)`` (in the Lipschitz sense) on ``[a, b]`` without knowing the regime."""
-    n, _, dg_lo, dg_hi, _, _ = g_slope_bounds_by_outflow(a, b, ctx)
+    n, _, dg_lo, dg_hi, _, _ = g_slope_bounds_by_outflow(a, b, ctx, allow_switch=False)
     if n != 1:
         return 0.0, 0.0, False
     return dg_lo, dg_hi, True
@@ -175,7 +169,7 @@ def g_slope_bounds(a: float, b: float, ctx: ColumnContext) -> tuple[float, float
 
 @njit
 def g_slope_bounds_by_outflow(
-    a: float, b: float, ctx: ColumnContext
+    a: float, b: float, ctx: ColumnContext, allow_switch: bool = True
 ) -> tuple[int, float, float, float, float, float]:
     """Enclose ``G'(p)`` on ``[a, b]``, on either side of an outflow switch if there can be one.
 
@@ -198,22 +192,22 @@ def g_slope_bounds_by_outflow(
     if b > p_cap:
         return none
     pseudo = opts.pseudo_adiabatic
-    cs, hull, ok_s, smooth_s, p_split, lower, upper, single_switch = _parcel_slope_bounds_by_block(
-        ctx.sst, ctx.es_sst, a, b, env, pseudo, opts.dissipative_heating, thermo
+    sat = parcel_cape_slope_bounds(
+        ctx.sst, ctx.es_sst, a, b, env, pseudo, opts.dissipative_heating, thermo, allow_switch
     )
-    if not ok_s or not (smooth_s or single_switch):
+    if sat.branches == 0:
         return none
-    cm, dcm, _, _, ok_m, _ = parcel_cape_slope_bounds(
-        env.T[0], ctx.ev_surface, a, b, env, pseudo, False, thermo
+    boundary = parcel_cape_slope_bounds(
+        env.T[0], ctx.ev_surface, a, b, env, pseudo, False, thermo, False
     )
-    if not ok_m:
+    if boundary.branches == 0:
         return none
-    if smooth_s:
-        dg = _g_slope_from_parcels(a, b, cs, hull, cm, dcm, ctx)
+    cm, dcm = boundary.cape, boundary.lower.dcape
+    dg = _g_slope_from_parcels(a, b, sat.cape, sat.lower, cm, dcm, ctx)
+    if sat.branches == 1:
         return 1, 0.0, dg[0], dg[1], 0.0, 0.0
-    dg = _g_slope_from_parcels(a, b, cs, lower, cm, dcm, ctx)
-    dg_up = _g_slope_from_parcels(a, b, cs, upper, cm, dcm, ctx)
-    return 2, p_split, dg[0], dg[1], dg_up[0], dg_up[1]
+    dg_up = _g_slope_from_parcels(a, b, sat.cape, sat.upper, cm, dcm, ctx)
+    return 2, sat.p_split, dg[0], dg[1], dg_up[0], dg_up[1]
 
 
 @njit

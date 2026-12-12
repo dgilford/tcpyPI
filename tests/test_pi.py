@@ -692,6 +692,7 @@ def test_slope_bound_certifies_the_single_outflow_switch_at_the_sawtooth_jump():
     ctx, _, _, _ = _candidate(_sawtooth_sounding(), ck_cd=_NARROW_WEDGE_CK_CD[0])
     a, b = 93_126.0, 93_128.0
     assert not g_slope_bounds(a, b, ctx)[2]
+    assert g_slope_bounds_by_outflow(a, b, ctx, allow_switch=False)[0] == 0
     n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(a, b, ctx)
     assert n == 2
     g = {p: _eval_ctx_residual(p, ctx)[0] + p for p in (a, a + 0.5, b - 0.5, b)}
