@@ -152,6 +152,27 @@ def test_grib_merges_surface_and_isobaric_levels(grib_fields, reference_wind):
     assert np.isclose(result.vmax.item(), reference_wind, rtol=1e-14)
 
 
+@pytest.mark.parametrize("as_arrays", [False, True])
+def test_grib_ignores_only_scalar_level_labels(grib_fields, reference_wind, as_arrays):
+    surface, msl, levels = grib_fields
+
+    def solve(sst, pressure):
+        if as_arrays:
+            return xr_pi.potential_intensity(**_grib_dataarray_kwargs(sst, pressure, levels))
+        return xr_pi.potential_intensity([sst, pressure, levels])
+
+    result = solve(
+        surface.assign_coords(heightAboveGround=0.0),
+        msl.assign_coords(heightAboveGround=10.0),
+    )
+    assert np.isclose(result.vmax.item(), reference_wind, rtol=1e-14)
+    with pytest.raises(xr.MergeError, match="heightAboveGround"):
+        solve(
+            surface.assign_coords(heightAboveGround=("lat", [0.0])),
+            msl.assign_coords(heightAboveGround=("lat", [10.0])),
+        )
+
+
 def test_grib_rejects_conflicting_variables_and_dates(grib_fields):
     surface, msl, levels = grib_fields
     surface_day1 = surface.assign_coords(time=np.datetime64("2024-09-10"))

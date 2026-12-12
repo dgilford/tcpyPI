@@ -75,7 +75,7 @@ def potential_intensity(
     if data is None:
         raw, grid = _data_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
     else:
-        ds = _merge_dataset_sequence(data) if isinstance(data, (list, tuple)) else data
+        ds = _merge_aligned(data) if isinstance(data, (list, tuple)) else data
         raw, grid = resolve_dataset(
             ds,
             sst=sst,
@@ -86,7 +86,10 @@ def potential_intensity(
             specific_humidity=specific_humidity,
             assume_si_units=assume_si_units,
         )
-    _validate_shared_coordinates(raw.arrays())
+    # Explicit DataArrays can come from different files even when a Dataset is given.
+    coordinates = [da.coords.to_dataset() for da in raw.arrays() if da.coords]
+    if len(coordinates) > 1:
+        _merge_aligned(coordinates)
 
     si, registry, verified = normalize(raw, assume_si_units=assume_si_units)
     vertical = vertical_dimension(si, grid)
@@ -288,60 +291,48 @@ def _check_single_vertical_chunk(da: Any, vdim: str, name: str) -> None:
 _GRIB_SCALAR_LEVEL_COORDS = ("surface", "meanSea", "heightAboveGround", "entireAtmosphere")
 
 
-def _drop_grib_scalar_coords(item: Any) -> Any:
-    drop_c = [c for c in _GRIB_SCALAR_LEVEL_COORDS if c in item.coords and c not in item.dims]
-    return item.drop_vars(drop_c) if drop_c else item
+def _merge_aligned(datasets: Sequence[Any]) -> Any:
+    """Merge GRIB datasets or the coordinates of separately supplied arrays.
 
-
-def _merge_dataset_sequence(datasets: Sequence[Any]) -> Any:
-    """Merge a sequence of Datasets (e.g. ``cfgrib.open_datasets('era5.grib')``)."""
+    Scalar GRIB level labels describe individual products. All other coordinates
+    must agree, including a scalar date paired with a length-one time index.
+    """
     xr = require_xarray()
     if not datasets:
         raise ValueError("Empty Dataset sequence passed to potential_intensity().")
-    cleaned: list[Any] = []
-    for item in datasets:
-        if not isinstance(item, xr.Dataset):
+    cleaned = []
+    scalars: dict[Any, list[Any]] = {}
+    indexed: dict[Any, list[Any]] = {}
+    for ds in datasets:
+        if not isinstance(ds, xr.Dataset):
             raise TypeError(
-                f"Expected xarray.Dataset elements in sequence, got {type(item).__name__}."
+                f"Expected xarray.Dataset elements in sequence, got {type(ds).__name__}."
             )
-        cleaned.append(_drop_grib_scalar_coords(item))
-    _validate_shared_coordinates(cleaned)
-    return xr.merge(cleaned, compat="no_conflicts", join="exact")
+        labels = [
+            name
+            for name in _GRIB_SCALAR_LEVEL_COORDS
+            if name in ds.coords and ds.coords[name].ndim == 0
+        ]
+        if labels:
+            ds = ds.drop_vars(labels)
+        cleaned.append(ds)
+        for name, coord in ds.coords.items():
+            group = scalars if coord.ndim == 0 else indexed
+            group.setdefault(name, []).append(coord)
 
-
-def _validate_shared_coordinates(items: Sequence[Any]) -> None:
-    """Ensure shared coordinates (including scalar vs indexed) do not conflict across inputs."""
-    xr = require_xarray()
-    coord_sets: list[Any] = []
-    scalar_map: dict[str, list[Any]] = {}
-    indexed_map: dict[str, list[Any]] = {}
-    for item in items:
-        cleaned = _drop_grib_scalar_coords(item)
-        for cname, coord in cleaned.coords.items():
-            cname_s = str(cname)
-            if coord.ndim == 0 and cname_s not in cleaned.dims:
-                scalar_map.setdefault(cname_s, []).append(coord)
-            else:
-                indexed_map.setdefault(cname_s, []).append(coord)
-        if len(cleaned.coords) > 0:
-            coord_sets.append(cleaned.coords.to_dataset())
-
-    for cname0 in sorted(set(scalar_map) & set(indexed_map)):
-        scalars = scalar_map[cname0]
-        indexed = indexed_map[cname0]
-        singleton_match = all(ic.ndim == 1 and ic.size == 1 for ic in indexed) and all(
-            np.array_equal(np.asarray(ic.values).reshape(1), np.asarray(sc.values).reshape(1))
-            for ic in indexed
-            for sc in scalars
-        )
-        if not singleton_match:
+    # xarray may silently broadcast a scalar over an index, even on an exact join.
+    for name in sorted(scalars.keys() & indexed.keys(), key=str):
+        if not all(
+            axis.ndim == 1 and axis.size == 1 and np.array_equal(axis.values[0], scalar.values)
+            for axis in indexed[name]
+            for scalar in scalars[name]
+        ):
             raise xr.MergeError(
-                f"Conflicting coordinate {cname0!r}: cannot combine a scalar coordinate "
-                f"with an indexed coordinate; drop the scalar {cname0!r} coordinate "
+                f"Conflicting coordinate {name!r}: cannot combine a scalar coordinate "
+                f"with an indexed coordinate. Drop the scalar {name!r} coordinate "
                 "explicitly if broadcasting is intended."
             )
-    if len(coord_sets) >= 2:
-        xr.merge(coord_sets, compat="no_conflicts", join="exact")
+    return xr.merge(cleaned, compat="no_conflicts", join="exact")
 
 
 _ARCO_PI_VARIABLES = (
