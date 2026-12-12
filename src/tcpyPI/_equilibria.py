@@ -96,10 +96,8 @@ def is_only_equilibrium(
     opts = ctx.opts
     p_msl = ctx.p_msl
     p_cap = launch_pressure_cap(env, opts)
-    b_cert = min(p_msl, p_cap)
-    a = ctx.p_floor
-    b = b_cert
-    if a >= b_cert:
+    a, b = ctx.p_floor, min(p_msl, p_cap)
+    if a >= b:
         return False, a, b, tier
 
     # Above p_cap the launch is capped, so G is constant there and F falls with slope -1:
@@ -115,11 +113,40 @@ def is_only_equilibrium(
             return False, a, b, tier
         top = r0
 
-    t_warmest = env.T[0]
-    for j in range(len(env.T)):
-        t_warmest = max(t_warmest, env.T[j])
+    a = _exclude_without_ascent(a, top, ctx)
+    if in_const_zone and a >= top:
+        return True, a, b, tier
 
-    # 1. Deep part, without any parcel ascent: F > 0 on [a, e] whenever G >= bound > e there.
+    # Advance only from below. A negative CAPE weight requires the full enclosure
+    # even here. Otherwise a single ascent per parcel suffices at each step.
+    slope_try = _SLOPE_TRY_FRAC if opts.dissipative_heating else _SLOPE_TRY_FRAC_NO_DISSIPATION
+    for step in range(_MAX_EXCLUSION_STEPS):
+        if not in_const_zone and top - a <= slope_try * b:
+            return _prove_by_slope(a, top, b, _MAX_EXCLUSION_STEPS - step, tier, ctx)
+
+        if needs_full_cape_bounds(ctx):
+            tier = TIER_REFINED
+        a, cleared, stalled, ok = _advance_lower(a, top, ctx)
+        if not ok:
+            return False, a, b, tier
+        if in_const_zone and cleared:
+            return True, a, b, tier
+        if stalled:
+            if in_const_zone:
+                return False, a, b, tier
+            _, dg_hi, ok = g_slope_bounds(a, b, ctx, uniqueness=True)
+            return ok and dg_hi < 1.0, a, b, TIER_REFINED
+    return False, a, b, tier
+
+
+@njit
+def _exclude_without_ascent(a: float, top: float, ctx: ColumnContext) -> float:
+    """Clear deep intervals using only the launch state and the environment."""
+    t_warmest = ctx.env.T[0]
+    for j in range(len(ctx.env.T)):
+        t_warmest = max(t_warmest, ctx.env.T[j])
+
+    # F > 0 on [a, e] whenever the lower bound on G exceeds e.
     while a < top:
         advanced = False
         for ratio in _ASCENT_FREE_WINDOW_RATIOS:
@@ -130,38 +157,45 @@ def is_only_equilibrium(
                 break
         if not advanced:
             break
-    if in_const_zone and a >= top:
-        return True, a, b, tier
+    return a
 
-    # 2. One ascent per step: G >= g on [a, top] gives F > 0 on [a, g). The steps close in on a
-    # root below p_cap only linearly, so one slope bound G' < 1 on [a, b] finishes the job; b
-    # starts at b_cert and comes down (G <= g on [top, b] gives F < 0 on (g, b]) only after a
-    # slope bound has failed.
-    slope_try = _SLOPE_TRY_FRAC if opts.dissipative_heating else _SLOPE_TRY_FRAC_NO_DISSIPATION
-    w_try = slope_try * b_cert
-    slope_tries = 0
-    if needs_full_cape_bounds(ctx):
-        tier = TIER_REFINED
-    for _ in range(_MAX_EXCLUSION_STEPS):
-        tried = False
-        if not in_const_zone and top - a <= w_try and (slope_tries == 0 or b - top <= w_try):
-            dg_lo, dg_hi, ok = g_slope_bounds(a, b, ctx)
+
+@njit
+def _advance_lower(a: float, top: float, ctx: ColumnContext) -> tuple[float, bool, bool, bool]:
+    """G >= g on [a, top] proves F > 0 below g. A strict excess clears top too."""
+    g, ok = fast_g_lower_bound(a, top, ctx)
+    if not ok:
+        return a, False, False, False
+    stalled = g - a <= max(1.0, _STALL_FRAC * (top - a))
+    return max(a, min(g, top)), g > top, stalled, True
+
+
+@njit
+def _prove_by_slope(
+    a: float, top: float, b: float, remaining: int, tier: int, ctx: ColumnContext
+) -> tuple[bool, float, float, int]:
+    """Try G' < 1 on the remaining bracket. Tighten both sides only after a failed test.
+
+    Only interval bounds remove pressure ranges. A stall or an exhausted budget
+    passes the remaining bracket to the sweeps.
+    """
+    tries = 0
+    w_try = max(top - a, b - top)
+    for _ in range(remaining):
+        tried = max(top - a, b - top) <= w_try
+        if tried:
+            dg_lo, dg_hi, ok = g_slope_bounds(a, b, ctx, uniqueness=True)
             if ok and dg_hi < 1.0:
                 return True, a, b, tier
-            tier = TIER_REFINED
-            slope_tries += 1
-            if slope_tries == _MAX_SLOPE_TRIES or (ok and dg_lo >= 1.0):
+            tries += 1
+            if tries == _MAX_SLOPE_TRIES or (ok and dg_lo >= 1.0):
                 return False, a, b, tier
-            tried = True
+            tier = TIER_REFINED
             w_try = _SLOPE_RETRY_SHRINK * max(top - a, b - top)
-        if in_const_zone or top - a > w_try:
-            g, ok_g = fast_g_lower_bound(a, top, ctx)
+        if top - a > w_try:
+            a, _, stalled, ok_g = _advance_lower(a, top, ctx)
             if not ok_g:
                 return False, a, b, tier
-            if in_const_zone and g > top:
-                return True, top, b, tier
-            stalled = g - a <= max(1.0, _STALL_FRAC * (top - a))
-            a = max(a, min(g, top))
         else:
             _, g, ok_g = exact_g_interval_bounds(top, b, ctx)
             if not ok_g:
@@ -169,10 +203,9 @@ def is_only_equilibrium(
             stalled = b - g <= max(1.0, _STALL_FRAC * (b - top))
             b = min(b, max(g, top))
         if stalled:
-            if in_const_zone or tried:
+            if tried:
                 return False, a, b, tier
-            tier = TIER_REFINED
-            _, dg_hi, ok = g_slope_bounds(a, b, ctx)
+            _, dg_hi, ok = g_slope_bounds(a, b, ctx, uniqueness=True)
             return ok and dg_hi < 1.0, a, b, tier
     return False, a, b, tier
 

@@ -1,17 +1,17 @@
 # Mathematics of the `tcpyPI` v2 Eyewall Solver
 
-This document states the mathematical properties that the eyewall fixed-point solver relies on, and shows why its answer is complete: which equilibria a column has, and that none is missed. The mathematics is a means, not the product. Its purpose is to make sure that no case of the map $G$ is overlooked; the code itself is ordinary `float64` root finding.
-
-The code is split accordingly:
+The solver predicts one equilibrium, then tries to prove it is the only one. When the proof is inconclusive, the solver searches the remaining pressure interval in both directions. Each stage reuses the ranges already excluded. Section 5 describes this decision and the numerical resolution of the search.
 
 | Module | Content | Sections |
 | --- | --- | --- |
 | [`_column.py`](../src/tcpyPI/_column.py) | one evaluation of $F$, the root predictor and the root refinement | 1, 2 |
 | [`_bounds.py`](../src/tcpyPI/_bounds.py) | bounds on $G$ and on its slope over an interval of pressures | 3, 4 |
+| [`_parcel_bounds.py`](../src/tcpyPI/_parcel_bounds.py) | launch states, interval operations and bounds on parcel work and outflow temperature | 3 |
+| [`_parcel_slopes.py`](../src/tcpyPI/_parcel_slopes.py) | parcel derivatives, competing work peaks and the single-switch test | 4 |
 | [`_equilibria.py`](../src/tcpyPI/_equilibria.py) | the uniqueness proof and the two sweeps that use those bounds | 5 |
 | [`_batch.py`](../src/tcpyPI/_batch.py) | the per-column driver and the batch kernels | 5.4 |
 
-The bounds are evaluated in `float64` with a relative pad of $10^{-12}$ ($10^{-11}$ for slopes) and without directed rounding. They are rigorous up to floating-point noise, which is the standard of this solver.
+The arguments below use real arithmetic. The implementation uses `float64` and pads pressure bounds by a relative $10^{-12}$ and slope bounds by $10^{-11}(1+\max |G'|)$, where the maximum is taken over both endpoints of the slope enclosure. These pads mitigate rounding. They do not guarantee outward rounding of every intermediate operation. See Section 5.2 for the consequences near the resolution limit.
 
 ---
 
@@ -172,6 +172,8 @@ Let $K$ be the set of candidates whose peak-work upper bound reaches $\mathrm{CA
 
 *Proof.* (1) $\mathrm{CAPE}(p) = \max(0, \max_z W(z; p))$ is the largest running work along the ascent, attained at an LNB or at the sounding top. $W$ is Lipschitz in $p$ uniformly in $z$, so the maximum is Lipschitz, and wherever it is differentiable its derivative is that of a maximizing candidate. A candidate outside $K$ stays below $\mathrm{CAPE}_{\min}$ and never maximizes. (2) Positive drops across a contiguous block make the buoyancy decrease strictly from the bottom of the block to its top, for every launch. Each launch therefore has exactly one neutral level in the block, which holds its outflow since no candidate outside the block can win and $\mathrm{CAPE} > 0$. That level moves continuously with the launch, through sounding levels included, and so does the temperature read off there. $\blacksquare$
 
+The running CAPE lower bound can only increase as layers are added. If a candidate's upper bound plus the work margin of $10^{-9}\,\mathrm{J/kg}$ is already below the current lower bound, it cannot enter $K$ later. The solver skips that peak's derivatives and tests the surviving candidates against the final lower bound. Equality retains the candidate.
+
 Condition 2 fails where two separated plumes compete (Section 1.2, item 1): $T_{\mathrm{out}}$ can then jump, and `g_slope_bounds` reports that no slope bound exists. Without dissipative heating $T_{\mathrm{out}}$ does not enter $G$ and only part 1 is needed.
 
 **Lemma 6 (Single Outflow Switch, `g_slope_bounds_by_outflow`).**
@@ -188,6 +190,12 @@ $$G'(p) = \frac{G(p)}{R_d\,\overline{T_v}(p)}\left(-\mathrm{CAT}'(p) + \frac{\ma
 with $\alpha' = -\frac{1}{2}\frac{C_k}{C_D}\frac{T_s}{T_{\mathrm{out}}^2}\,T_{\mathrm{out}}'$ and $\overline{T_v}'(p) = -\frac{1}{2} T_s \frac{(1 - \varepsilon)e_s(T_s)}{(p - (1 - \varepsilon)e_s(T_s))^2}$. Where $\mathrm{CAT} \le 0$ the map is constant. If the enclosure of $\mathrm{CAT}$ contains $0$, the bound is formed for $\mathrm{CAT} \in [0, \mathrm{CAT}_{\max}]$ and the slope $0$ is added to the hull: $G$ is continuous across the kink and has one of the two slopes on either side. The result is an enclosure $[G_{\min}', G_{\max}']$ with
 $$G_{\min}'\,(y - x) \le G(y) - G(x) \le G_{\max}'\,(y - x) \qquad \text{for all } a \le x \le y \le b,$$
 without splitting at sounding levels, LCL crossings, LNB layer transitions or the $\mathrm{CAT} = 0$ kink.
+
+**A cheaper test for uniqueness.** Write $D$ for the interval enclosing the expression in parentheses in $G'$ above. Clamping $\mathrm{CAT}$ at zero makes the exponent nonpositive, so $0\le G\le p_{\mathrm{msl}}$. Since the denominator is positive, an outer enclosure for the slope is
+$$
+I = \frac{[0,p_{\mathrm{msl}}]}{R_d\,[\overline{T_v}(b),\overline{T_v}(a)]}\,D.
+$$
+This interval includes the zero slope at a clamp. If its padded upper endpoint is strictly below $1$, Theorem 2.1 applies immediately. Otherwise the solver evaluates both exponential bounds on $G$ before deciding whether to narrow the pressure interval. The sweeps use the tighter slopes directly because their step lengths depend on the endpoints.
 
 **Theorem 2 (What a Slope Bound Decides).**
 Let $m \le G' \le M$ on $[c, d]$ in the sense above.
@@ -208,9 +216,10 @@ Let $p_{\mathrm{top}}^\ast = \min(p_{\mathrm{msl}}, p_{\mathrm{cap}})$. Above $p
 
 ### 5.1 The Uniqueness Proof (`is_only_equilibrium`)
 
-1. **Deep part, no ascent.** From $a = p_{\mathrm{floor}}$, windows $[a, \rho a]$ with $\rho \in \{2.5, 1.5, 1.2, 1.08\}$ are cleared by Lemma 4 and Theorem 1 while that succeeds.
-2. **Exclusion chain.** $a \leftarrow G_{\min}(a, r_0)$ with the single-ascent bound, until $a$ is within a few percent of $r_0$.
-3. **Slope bound.** If $G_{\max}' < 1$ on $[a, b]$ with $b = p_{\mathrm{top}}^\ast$, the proof is complete. Otherwise the wider of the two gaps beside $r_0$ is narrowed, from below by step 2 and from above by $b \leftarrow G_{\max}(r_0, b)$, and the slope bound is tried again, up to four times.
+1. **Exclude deep pressures without an ascent.** Starting at $a=p_{\mathrm{floor}}$, try windows $[a,\rho a]$ with $\rho \in \{2.5, 1.5, 1.2, 1.08\}$, clipped at the candidate or the cap. Clear a window only when the lower bound of Lemma 4 and Theorem 1 exceeds its upper end.
+2. **Advance from below.** Use the exclusion chain of Section 3.3 toward $r_0$ or the cap. One ascent per parcel suffices when $\alpha_{\max}\le 1$. For the preliminary test, use the coldest possible outflow temperature in the sounding if dissipative heating is on. Otherwise $\alpha=C_k/(2C_D)$. If $\alpha$ could exceed $1$, the coefficient of $\mathrm{CAPE}_m$ could be negative, so use both endpoints of each parcel interval.
+3. **Prove strict decrease.** On the remaining interval $[a,b]$, initially with $b=p_{\mathrm{top}}^\ast$, try the slope test of Section 4. A continuous map with $G'_{\max}<1$ settles uniqueness. For a candidate in the constant zone, steps 1 and 2 suffice if they exclude the entire region below the cap.
+4. **Refine only when necessary.** If the first slope bound is inconclusive, tighten the lower side using step 2 and the upper side using $b\leftarrow\min(b,\max(r_0,G_{\max}(r_0,b)))$. Retry the slope test when the larger gap beside the candidate has shrunk to $40\%$ of its previous size. A stalled exclusion can prompt a final slope check. Window sizes, retry thresholds and iteration budgets control when to try a stronger test. Only a bound can exclude a pressure interval.
 
 **Theorem 3.** If the procedure reports success, $r_0$ is the only equilibrium on $[p_{\mathrm{floor}}, p_{\mathrm{msl}}]$.
 
@@ -225,7 +234,8 @@ A failure of the procedure means undecided, never that a second equilibrium exis
 - $G_{\max}' < 1$ on the cell: $F(c) < 0$ clears it; otherwise it holds exactly one equilibrium (Theorem 2.1), which is $r_0$ if that lies inside and is refined by Chandrupatla's method otherwise.
 - $G' \ge m$ on the cell: the stretch of Theorem 2.2 below $d$ is cleared.
 - Otherwise $F < 0$ on $(G_{\max}, d]$ (Theorem 1), and the next cell is as wide as that gain.
-- The cell is narrower than $1\,\mathrm{Pa}$ and can hold one outflow switch (Lemma 6): $F$ is evaluated at both ends. If the outflow lies in the same block at both, the cell holds no switch and the slope bound of that block applies to it. Otherwise the switch $p_\ast$ is bracketed by bisection on the block, with $F$ evaluated at both ends of the bracket, and the cell is cut there. The bisection stops once $|F|$ at each end of the bracket exceeds the bracket width times $\max |G' - 1|$ of the block of that end: by Lemma 6.2, $F$ then keeps the sign of the end value on the whole of its piece. That is all the sweep needs unless $F(p_\ast^-) > 0 > F(p_\ast^+)$, in which case the bracket is closed to the root tolerance. The piece above $p_\ast$ is treated with the slope bound of its block; once it is cleared, $F(p_\ast^-) \ge 0 > F(p_\ast^+)$ makes the switch itself the equilibrium, and otherwise the sweep continues below it. Narrowing a wider cell usually leaves the switch outside it, which is cheaper than locating it; the sweep reaches cells below $1\,\mathrm{Pa}$ when a switch holds it up, and that width (`_SWEEP_SWITCH_CELL_PA`) only trades evaluations against bounds.
+- A cell at most $1\,\mathrm{Pa}$ wide (`_SWEEP_SWITCH_CELL_PA`) can request separate slopes for two outflow blocks. Narrowing a wider cell often removes the switch from it. When Lemma 6 applies, evaluate $F$ at both ends. If both outflows lie in the same block, its slope bound applies to the whole cell.
+- For different blocks, bisect on the block to bracket the switch $p_\ast$. Stop when each endpoint's $|F|$ exceeds the bracket width times its block's $\max |G'-1|$. Lemma 6.2 then guarantees that $F$ keeps the sign of each endpoint throughout that piece. For a downward jump through zero, continue to the root tolerance. Apply the block's slope bound above $p_\ast$ first. Once that piece is clear, return the switch itself if $F(p_\ast^-) \ge 0 > F(p_\ast^+)$. Otherwise continue below it.
 - A cell no wider than the root tolerance $\delta_{\mathrm{root}} = 10^{-8}\,\mathrm{Pa}$ that none of these steps decides is decided by the signs of $F$ at its ends. The bisection onto a switch stops at that width at the latest.
 
 Reaching $p_{\mathrm{floor}}$ returns `HYPERCANE_NO_EQUILIBRIUM` (`30`). The last cell ends at $p_{\mathrm{floor}}$ itself and is treated like every other cell, so an equilibrium just above the floor is found. The floor belongs to the domain: when the last step ends on it without an evaluation there, $F(p_{\mathrm{floor}})$ is evaluated, and $F(p_{\mathrm{floor}}) \ge 0$ with $F < 0$ above makes the floor the equilibrium (Definition 1.2 with no points below $r_\ast$). An empty range, $p_{\mathrm{floor}} > p_{\mathrm{msl}}$, returns the same status.
@@ -242,7 +252,7 @@ A cell shrinks by a fixed factor whenever no step applies, and the bounds of Sec
 
 **The pressure returned.** The refinement ends with a bracket $[x_-, x_+]$ no wider than $\delta_{\mathrm{root}}$ with $F(x_-) \ge 0 > F(x_+)$, and `p_rmw` is $x_-$. The equilibrium therefore still lies in $[\texttt{p\_rmw}, p_{\mathrm{msl}}]$, and a second solve with `p_rmw_min` set to the `p_rmw` of the first returns the same equilibrium to within $\delta_{\mathrm{root}}$; an equilibrium that lies below `p_rmw_min` by any amount is outside the domain and is not returned. The state reported with it (wind, outflow, residual) is that of the end with the smaller $|F|$. The two ends differ by more than rounding only at a jump, where that choice decides which of the two outflow levels is reported.
 
-**Rounding.** Theorem 4 is a statement about $F$ as it is computed. Its rounding noise is below $\delta_{\mathrm{root}}$ for ordinary soundings: on the MERRA-2 sample grid the largest residual returned is $7 \times 10^{-9}\,\mathrm{Pa}$. Where the noise $\varepsilon_F$ is larger, the computed $F$ changes sign several times within $\varepsilon_F / |1 - G'|$ of the root, and the root is located to that width instead. This was seen only in test soundings with a sea-surface temperature above $345\,\mathrm{K}$, where $\mathrm{CAPE}^\ast \approx 1.8 \times 10^5\,\mathrm{J/kg}$ carries a relative noise of $10^{-11}$ and the residual returned reached $6 \times 10^{-8}\,\mathrm{Pa}$.
+**Rounding and resolution.** A residual uncertainty $\varepsilon_F$ near a smooth root can cause sign changes over a pressure range of order $\varepsilon_F/|1-G'|$. In particular, stress tests on a synthetic $342\,\mathrm{K}$ sea surface found differences of several $10^{-8}\,\mathrm{Pa}$ between sampled values and bounds on intervals only $10^{-8}\,\mathrm{Pa}$ wide. Near a jump, a positive interval narrower than the root tolerance can separate two very different wind solutions. The tolerance limits the resolution of the pressure search. It does not bound the wind difference between distinct equilibria.
 
 ### 5.3 Failure Reporting
 
@@ -250,8 +260,13 @@ A bound that cannot be formed is traced to the evaluation that fails at one of i
 
 ### 5.4 The Driver (`solve_pi_column`)
 
-1. Evaluate $F(p_{\mathrm{msl}})$; if $|F| \le 10^{-8}\,\mathrm{Pa}$ the surface is the equilibrium.
-2. `predict_root`. If it yields a classical root, run `is_only_equilibrium`; on success return it with `multiple_equilibria = False`.
-3. Otherwise `highest_equilibrium` gives $r_{\mathrm{upper}}$, and `lowest_equilibrium` decides whether a deeper equilibrium exists. If so, `multiple_equilibria = True` under both settings of `equilibrium`, and `"lower"` returns the deeper one.
+`diagnostics.solver_tier` records the highest stage reached, including on failure. Screening before the first pressure evaluation gives `NOT_RUN` ($-1$).
 
-On real soundings step 2 settles almost every column at the cost of the predictor plus about one chain step and one slope bound. Step 3 is reached by the columns with several equilibria, by near-critical columns, and by columns in which two outflow layers compete within a few J/kg.
+| Stage | When the solver uses it |
+| --- | --- |
+| `ORDINARY` (0) | Evaluate the surface residual, predict one root and attempt the first uniqueness proof. |
+| `REFINED` (1) | Use the full CAPE enclosure for a possible negative weight, tighten the bracket after a failed slope test, or test the slope after exclusion stalls. |
+| `GLOBAL` (2) | Search the unresolved range when the predictor cannot supply a classical candidate or uniqueness remains undecided. |
+| `EXCEPTIONAL` (3) | Treat a possible single switch with separate slope bounds, or use endpoint signs in a cell at the pressure tolerance where monotonicity remains undecided. |
+
+A nonempty global search starts with `highest_equilibrium`. If a distinct deeper equilibrium is still possible, `lowest_equilibrium` searches for it. The driver reports the highest tier from either sweep, regardless of which equilibrium was requested. The derived flag `adversarial` means that the search reached `GLOBAL` or `EXCEPTIONAL`. A flagged column can have a single well-resolved equilibrium. `multiple_equilibria` records the actual finding and `status` reports the physical or numerical outcome.

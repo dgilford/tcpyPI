@@ -159,9 +159,13 @@ def exact_g_interval_bounds(a: float, b: float, ctx: ColumnContext) -> tuple[flo
 
 
 @njit
-def g_slope_bounds(a: float, b: float, ctx: ColumnContext) -> tuple[float, float, bool]:
+def g_slope_bounds(
+    a: float, b: float, ctx: ColumnContext, uniqueness: bool = False
+) -> tuple[float, float, bool]:
     """Enclose ``G'(p)`` (in the Lipschitz sense) on ``[a, b]`` without knowing the regime."""
-    n, _, dg_lo, dg_hi, _, _ = g_slope_bounds_by_outflow(a, b, ctx, allow_switch=False)
+    n, _, dg_lo, dg_hi, _, _ = g_slope_bounds_by_outflow(
+        a, b, ctx, allow_switch=False, uniqueness=uniqueness
+    )
     if n != 1:
         return 0.0, 0.0, False
     return dg_lo, dg_hi, True
@@ -169,7 +173,7 @@ def g_slope_bounds(a: float, b: float, ctx: ColumnContext) -> tuple[float, float
 
 @njit
 def g_slope_bounds_by_outflow(
-    a: float, b: float, ctx: ColumnContext, allow_switch: bool = True
+    a: float, b: float, ctx: ColumnContext, allow_switch: bool = True, uniqueness: bool = False
 ) -> tuple[int, float, float, float, float, float]:
     """Enclose ``G'(p)`` on ``[a, b]``, on either side of an outflow switch if there can be one.
 
@@ -203,16 +207,22 @@ def g_slope_bounds_by_outflow(
     if boundary.branches == 0:
         return none
     cm, dcm = boundary.cape, boundary.lower.dcape
-    dg = _g_slope_from_parcels(a, b, sat.cape, sat.lower, cm, dcm, ctx)
+    dg = _g_slope_from_parcels(a, b, sat.cape, sat.lower, cm, dcm, ctx, uniqueness)
     if sat.branches == 1:
         return 1, 0.0, dg[0], dg[1], 0.0, 0.0
-    dg_up = _g_slope_from_parcels(a, b, sat.cape, sat.upper, cm, dcm, ctx)
+    dg_up = _g_slope_from_parcels(a, b, sat.cape, sat.upper, cm, dcm, ctx, False)
     return 2, sat.p_split, dg[0], dg[1], dg_up[0], dg_up[1]
 
 
 @njit
+def _pad_slope(dg: Iv) -> Iv:
+    pad = _DG_BOUND_REL_PAD * (1.0 + max(abs(dg[0]), abs(dg[1])))
+    return dg[0] - pad, dg[1] + pad
+
+
+@njit
 def _g_slope_from_parcels(
-    a: float, b: float, cs: Iv, sat: Side, cm: Iv, dcm: Iv, ctx: ColumnContext
+    a: float, b: float, cs: Iv, sat: Side, cm: Iv, dcm: Iv, ctx: ColumnContext, uniqueness: bool
 ) -> Iv:
     """Slope of ``G`` on ``[a, b]`` from the enclosures of the two parcels."""
     opts = ctx.opts
@@ -239,15 +249,17 @@ def _g_slope_from_parcels(
         -0.5 * ctx.sst * om_e / ((b - om_e) * (b - om_e)),
     )
     m_dtv = _mul(_div(cat, tvs), dtvs)
-    fac = _div(
-        (_g_value(cat[1], tvs[0], ctx), _g_value(cat[0], tvs[1], ctx)),
-        (thermo.rd * tvs[0], thermo.rd * tvs[1]),
-    )
-    dg = _mul(fac, (-dcat[1] + m_dtv[0], -dcat[0] + m_dtv[1]))
-    if at_kink:
-        dg = _include(dg, 0.0)
-    pad = _DG_BOUND_REL_PAD * (1.0 + max(abs(dg[0]), abs(dg[1])))
-    return dg[0] - pad, dg[1] + pad
+    term = (-dcat[1] + m_dtv[0], -dcat[0] + m_dtv[1])
+    denom = (thermo.rd * tvs[0], thermo.rd * tvs[1])
+    if uniqueness:
+        # CAT >= 0 implies 0 <= G <= p_msl. If even this envelope proves F' < 0,
+        # neither exponential is needed. It already includes the zero slope at a kink.
+        coarse = _pad_slope(_mul(_div((0.0, ctx.p_msl), denom), term))
+        if coarse[1] < 1.0:
+            return coarse
+    g = (_g_value(cat[1], tvs[0], ctx), _g_value(cat[0], tvs[1], ctx))
+    dg = _mul(_div(g, denom), term)
+    return _pad_slope(_include(dg, 0.0) if at_kink else dg)
 
 
 @njit

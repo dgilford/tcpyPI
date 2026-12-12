@@ -42,6 +42,7 @@ from tcpyPI._bounds import (
     g_slope_bounds,
     g_slope_bounds_by_outflow,
     launch_pressure_cap,
+    needs_full_cape_bounds,
 )
 from tcpyPI._column import (
     _DISTINCT_ROOT_SEP_PA,
@@ -692,6 +693,7 @@ def test_slope_bound_certifies_the_single_outflow_switch_at_the_sawtooth_jump():
     ctx, _, _, _ = _candidate(_sawtooth_sounding(), ck_cd=_NARROW_WEDGE_CK_CD[0])
     a, b = 93_126.0, 93_128.0
     assert not g_slope_bounds(a, b, ctx)[2]
+    assert not g_slope_bounds(a, b, ctx, uniqueness=True)[2]
     assert g_slope_bounds_by_outflow(a, b, ctx, allow_switch=False)[0] == 0
     n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(a, b, ctx)
     assert n == 2
@@ -1158,21 +1160,22 @@ def test_uniqueness_proof_and_sweeps_on_single_root_and_era5_multi_root_profiles
 
 
 @pytest.mark.parametrize(
-    "name, delta_sst, bracket",
+    "name, delta_sst, bracket, tier",
     [
         # A final slope check proves uniqueness after pressure exclusion stalls.
-        ("era5_bimodal_capped_plume_2013", -0.01, (98_540.0, 98_550.0)),
+        ("era5_bimodal_capped_plume_2013", -0.01, (98_540.0, 98_550.0), SolverTier.REFINED),
         # The lower sweep reaches the pressure tolerance near the sounding top.
-        ("era5_classic_deep_tropics_2013", 6.5, (80_250.0, 80_260.0)),
+        ("era5_classic_deep_tropics_2013", 6.5, (80_250.0, 80_260.0), SolverTier.EXCEPTIONAL),
     ],
 )
-def test_single_equilibrium_near_an_outflow_transition(name, delta_sst, bracket):
+def test_single_equilibrium_near_an_outflow_transition(name, delta_sst, bracket, tier):
     """Perturb only SST and check both selections against an independently bracketed root."""
     base = corpus_sounding(name)
     fx = base._replace(sst=base.sst + delta_sst)
     wind, _, _, _, pressure = oracle_potential_intensity(fx, bracket=bracket)
     for result in _pair(fx):
         assert result.status == Status.OK
+        assert result.diagnostics.solver_tier is tier
         assert not result.diagnostics.multiple_equilibria
         assert result.diagnostics.p_rmw == pytest.approx(pressure, abs=1e-6)
         assert result.vmax == pytest.approx(wind, abs=1e-8)
@@ -1408,6 +1411,30 @@ def test_de_counterexample_2b_condensate_loading_s_inflection_is_enclosed():
     assert upper.diagnostics.multiple_equilibria == lower.diagnostics.multiple_equilibria
 
 
+def test_boundary_cape_weight_decides_when_a_second_ascent_is_needed():
+    """Without heating, alpha is exactly half the exchange coefficient ratio."""
+    for ck in (math.nextafter(2.0, 0.0), 2.0, math.nextafter(2.0, math.inf)):
+        ctx = _column_context(EXAMPLE, ck_cd=ck, dissipative_heating=False)
+        assert needs_full_cape_bounds(ctx) == (ck > 2.0)
+        if ck > 2.0:
+            lo, _, ok = exact_g_interval_bounds(89_000.0, 95_000.0, ctx)
+            assert ok and fast_g_lower_bound(89_000.0, 95_000.0, ctx) == (lo, True)
+
+
+def test_uniqueness_uses_the_pressure_ceiling_only_when_it_proves_strict_decrease():
+    """The same pressure interval needs the exponential bounds for the stronger storm."""
+    a, b = 88_000.0, 95_500.0
+    ctx = _column_context(EXAMPLE)
+    lo, hi, ok = g_slope_bounds(a, b, ctx)
+    outer_lo, outer_hi, certified = g_slope_bounds(a, b, ctx, uniqueness=True)
+    assert ok and certified and outer_lo < lo <= hi < outer_hi < 1.0
+
+    ctx = _column_context(EXAMPLE, ck_cd=1.5)
+    lo, hi, ok = g_slope_bounds(a, b, ctx)
+    assert ok and hi < 1.0
+    assert g_slope_bounds(a, b, ctx, uniqueness=True) == (lo, hi, ok)
+
+
 def test_bounds_hold_on_sampled_spans():
     """Zero bound violations on deep, capped, reversible-extreme and fixture soundings.
 
@@ -1473,8 +1500,12 @@ def test_bounds_hold_on_sampled_spans():
             u_w = float(rng.uniform(max(p_floor * 1.01, 0.3 * p_cap), p_cap - 10.0))
             v_w = min(p_cap, u_w + 10.0 ** rng.uniform(1.0, 4.0))
             dg_lo, dg_hi, ok_d = g_slope_bounds(u_w, v_w, ctx)
+            outer_lo, outer_hi, ok_outer = g_slope_bounds(u_w, v_w, ctx, uniqueness=True)
+            assert ok_outer == ok_d
             if not ok_d:
                 continue
+            assert outer_lo <= dg_lo <= dg_hi <= outer_hi
+            assert (outer_hi < 1.0) == (dg_hi < 1.0)
             wide_checked += 1
             slopes = _g_secant_slopes(ctx, u_w, v_w, 12)
             assert dg_lo - 1e-9 <= slopes.min() and slopes.max() <= dg_hi + 1e-9
