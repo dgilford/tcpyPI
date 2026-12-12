@@ -787,11 +787,52 @@ def identify_dataset_variables(
     confusing surface pressure (``sp`` / ``ps``) with mean sea-level pressure, WRF
     perturbation fields with full state variables, or relative humidity with mass ratios.
     """
+    specs = {"sst": sst, "msl": msl, "p": p, "t": t}
+    fields, _ = _resolve_dataset(ds, specs, mixing_ratio, specific_humidity, assume_si_units)
+    return fields
+
+
+def _feature_dims(variables: Any, sizes: Any, feature_type: str = "") -> set[Any]:
+    """Dimensions explicitly indexing features, station times or samples of multiple instances."""
+    columns: set[Any] = set()
+    for name, var in variables.items():
+        if _attr_text(var.attrs, "cf_role"):
+            columns.update(var.dims)
+        if feature_type.lower() == "timeseries" and (
+            str(name).lower() == "time"
+            or _attr_text(var.attrs, "axis").upper() == "T"
+            or _norm_std_name(var.attrs) == "time"
+            or var.dtype.kind == "M"
+        ):
+            columns.update(var.dims)
+        if var.ndim != 1:
+            continue
+        # CF contiguous ragged counts map each instance to samples; indexed ragged
+        # arrays carry the instance number of each sample. Neither requires reading data.
+        sample = var.attrs.get("sample_dimension")
+        if sample in sizes and var.size > 1:
+            columns.add(sample)
+        instance = var.attrs.get("instance_dimension")
+        if instance and (instance not in sizes or sizes[instance] > 1):
+            columns.update(var.dims)
+    return columns
+
+
+def _resolve_dataset(
+    ds: Any, specs: dict[str, Any], mixing_ratio: Any, specific_humidity: Any, assume_si_units: bool
+) -> tuple[dict[str, Any], _VerticalAxes]:
     xr = _require_xarray()
     if not isinstance(ds, xr.Dataset):
         raise TypeError(f"'data' must be an xarray.Dataset or None, got {type(ds).__name__}.")
     if mixing_ratio is not None and specific_humidity is not None:
         raise ValueError("Provide at most one of 'mixing_ratio' or 'specific_humidity'.")
+
+    # NetCDF feature identifiers may be decoded as data variables. Scope them by their
+    # dimensions in the same way as identifiers already attached as coordinates.
+    ids = [name for name, var in ds.data_vars.items() if _attr_text(var.attrs, "cf_role")]
+    if ids:
+        ds = ds.set_coords(ids)
+    column_dims = _feature_dims(ds.variables, ds.sizes, _attr_text(ds.attrs, "featureType"))
 
     def _resolve_explicit(spec: Any, arg_name: str) -> Any:
         if isinstance(spec, str):
@@ -824,12 +865,16 @@ def identify_dataset_variables(
         if has_sp
         else "Pass msl='<var>' explicitly."
     )
-    sst_da = _resolve_field(sst, "sst", set(), "Pass sst='<var>' explicitly.")
-    msl_da = _resolve_field(msl, "msl", set(), msl_hint)
+    sst_da = _resolve_field(specs["sst"], "sst", set(), "Pass sst='<var>' explicitly.")
+    msl_da = _resolve_field(specs["msl"], "msl", set(), msl_hint)
     horiz_dims = set(sst_da.dims) | set(msl_da.dims)
-    t_da = _resolve_field(t, "t", horiz_dims, "Pass t='<var>' explicitly.")
+    excluded = horiz_dims | column_dims
+    hint = "Pass t='<var>' explicitly."
+    if column_dims:
+        hint += " Separate observations belonging to different features before solving a sounding."
+    t_da = _resolve_field(specs["t"], "t", excluded, hint)
 
-    axes = _vertical_axes(t_da, horiz_dims)
+    axes = _vertical_axes(t_da, excluded)
     humidity_kind: _HumidityKind
     if mixing_ratio is not None:
         hum_da = _resolve_explicit(mixing_ratio, "mixing_ratio")
@@ -841,8 +886,8 @@ def identify_dataset_variables(
         hum_name, humidity_kind = _detect_humidity(ds, t_da, horiz_dims, assume_si_units, axes)
         hum_da = ds[hum_name]
 
-    if p is not None:
-        p_da = _resolve_explicit(p, "p")
+    if specs["p"] is not None:
+        p_da = _resolve_explicit(specs["p"], "p")
     else:
         extra_dims = axes.candidates
         p_cands = _pressure_candidates(ds, t_da, horiz_dims, assume_si_units, axes)
@@ -863,7 +908,7 @@ def identify_dataset_variables(
         "t": t_da,
         "humidity": hum_da,
         "humidity_kind": humidity_kind,
-    }
+    }, axes
 
 
 def _scale_offset_preserve_coord_attrs(da: Any, scale: float, offset: float) -> Any:
@@ -944,7 +989,9 @@ def _normalize_da_to_si(
     return scaled, (shared_registry if expect_pint else None), verified
 
 
-def _identify_vertical_dim(sst_da: Any, msl_da: Any, p_da: Any, t_da: Any, hum_da: Any) -> str:
+def _identify_vertical_dim(
+    sst_da: Any, msl_da: Any, p_da: Any, t_da: Any, hum_da: Any, axes: _VerticalAxes
+) -> str:
     """Return the dimension the soundings run along, or raise when the inputs leave it open.
 
     It is a dimension shared by ``t``, the humidity and ``p`` that the surface fields lack
@@ -956,8 +1003,6 @@ def _identify_vertical_dim(sst_da: Any, msl_da: Any, p_da: Any, t_da: Any, hum_d
     ``t`` declare another vertical, because solving along the wrong dimension returns finite
     winds across columns.
     """
-    horiz_dims = set(sst_da.dims) | set(msl_da.dims)
-    axes = _vertical_axes(t_da, horiz_dims)
     shared = [d for d in axes.possible if d in hum_da.dims and d in p_da.dims]
     all_dims = (
         f"sst={sst_da.dims}, msl={msl_da.dims}, p={p_da.dims}, t={t_da.dims}, "
@@ -1108,21 +1153,18 @@ def potential_intensity(
     Normalizes CF ``attrs["units"]`` (or ``pint-xarray`` quantities, or—when
     ``assume_si_units=True``—metadata-stripped canonical SI arrays) lazily to SI, runs the
     compiled batch engine across eager NumPy or lazy Dask chunks, and returns a CF-1.8
-    attributed ``xarray.Dataset``.
+    attributed ``xarray.Dataset``. Separate CF ragged observations into individual profiles
+    before calling. A common vertical axis on an array of independent profiles is supported.
     """
     xr = _require_xarray()
 
     specs: dict[str, Any] = {"sst": sst, "msl": msl, "p": p, "t": t}
-    hum_specs: dict[str, Any] = {
-        "mixing_ratio": mixing_ratio,
-        "specific_humidity": specific_humidity,
-    }
     hum_kind: _HumidityKind
     inputs: dict[str, Any]  # sst, msl, p, t, then humidity keyed by its kind
     if data is not None:
         ds_in = _merge_dataset_sequence(data) if isinstance(data, (list, tuple)) else data
-        resolved = identify_dataset_variables(
-            ds_in, **specs, **hum_specs, assume_si_units=assume_si_units
+        resolved, axes = _resolve_dataset(
+            ds_in, specs, mixing_ratio, specific_humidity, assume_si_units
         )
         hum_kind = resolved["humidity_kind"]
         inputs = {name: resolved[name] for name in specs}
@@ -1135,13 +1177,20 @@ def potential_intensity(
                 "When 'data' is None, 'sst', 'msl', 'p', 't', and humidity must be DataArrays."
             )
         hum_kind = "mixing_ratio" if mixing_ratio is not None else "specific_humidity"
-        inputs = {**specs, hum_kind: hum_specs[hum_kind]}
+        inputs = {
+            **specs,
+            hum_kind: mixing_ratio if mixing_ratio is not None else specific_humidity,
+        }
         for arg_name, obj in inputs.items():
             if not isinstance(obj, xr.DataArray):
                 raise TypeError(
                     f"When 'data' is None, '{arg_name}' must be an xarray.DataArray, "
                     f"got {type(obj).__name__}."
                 )
+
+        temp = inputs["t"]
+        columns = set(inputs["sst"].dims) | set(inputs["msl"].dims)
+        axes = _vertical_axes(temp, columns | _feature_dims(temp.coords, temp.sizes))
 
     _validate_shared_coordinates(tuple(inputs.values()))
 
@@ -1156,7 +1205,7 @@ def potential_intensity(
         )
         all_units_verified = all_units_verified and verified
 
-    vdim = _identify_vertical_dim(si["sst"], si["msl"], si["p"], si["t"], si[hum_kind])
+    vdim = _identify_vertical_dim(si["sst"], si["msl"], si["p"], si["t"], si[hum_kind], axes)
     for name in ("p", "t", hum_kind):
         _check_single_vertical_chunk(si[name], vdim, name)
 

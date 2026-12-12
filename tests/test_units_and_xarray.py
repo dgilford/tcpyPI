@@ -1808,6 +1808,8 @@ def test_xarray_cf_feature_identifiers_tell_a_profile_from_a_time_series(tmp_pat
             indexed_station.assign_coords(
                 profile=("P_AIR", ["P1", "P2"], {"cf_role": "profile_id"})
             ),
+            indexed_station.reset_coords("station_id"),
+            indexed_station.drop_vars("station_id"),  # featureType and the time remain
         ]
     )
     if importlib.util.find_spec("h5netcdf") is not None:
@@ -1839,6 +1841,66 @@ def test_xarray_cf_feature_identifiers_tell_a_profile_from_a_time_series(tmp_pat
         xr_pi.potential_intensity(unlabelled, p="air_pressure", **_HYBRID_NAMES)
     indexed = by_pressure.drop_vars("profile_id")
     assert float(xr_pi.potential_intensity(indexed, **_HYBRID_NAMES)["vmax"]) == expected
+
+
+def test_xarray_cf_ragged_samples_are_not_one_sounding():
+    """A count or an instance index identifies the boundary between two profiles."""
+    xr = pytest.importorskip("xarray")
+    import tcpyPI.xarray as xr_pi
+
+    fx = SOUNDING_FIXTURES["example"]
+    n = len(fx.p)
+    ds = xr.Dataset(
+        {
+            "sst": ((), fx.sst, {"units": "K"}),
+            "msl": ((), fx.msl, {"units": "Pa"}),
+            "t": ("obs", np.tile(fx.t, 2), {"units": "K"}),
+            "mixing_ratio": ("obs", np.tile(fx.r, 2), {"units": "kg/kg"}),
+            "p_air": (
+                "obs",
+                np.r_[fx.p, 0.997 * fx.p],
+                {"units": "Pa", "standard_name": "air_pressure"},
+            ),
+        },
+        coords={"profile_id": ("profile", ["A", "B"], {"cf_role": "profile_id"})},
+        attrs={"featureType": "profile"},
+    )
+    indexed = ds.assign(
+        profile_index=("obs", np.repeat([0, 1], n), {"instance_dimension": "profile"})
+    )
+    indexed = indexed.sortby("p_air", ascending=False)
+    contiguous = ds.isel(obs=[0, n]).assign(
+        row_size=("profile", [1, 1], {"sample_dimension": "obs"})
+    )
+    for sample in (indexed, contiguous):
+        for named in ({}, {"t": "t", "p": "p_air", "mixing_ratio": "mixing_ratio"}):
+            with pytest.raises(ValueError, match="identify 't'|cannot be the vertical dimension"):
+                xr_pi.potential_intensity(sample, **named)
+
+    # Individual DataArrays retain an indexed ragged mapping when it is a coordinate.
+    arrays = indexed.set_coords("profile_index")
+    with pytest.raises(ValueError, match="cannot be the vertical dimension"):
+        xr_pi.potential_intensity(
+            sst=arrays.sst,
+            msl=arrays.msl,
+            t=arrays.t,
+            p=arrays.p_air,
+            mixing_ratio=arrays.mixing_ratio,
+        )
+
+    # A single instance's samples still form a valid sounding.
+    for i in range(2):
+        one = ds.isel(profile=[i], obs=slice(i * n, (i + 1) * n))
+        expected = xr_pi.potential_intensity(one)
+        assert expected.status.item() == 0
+        packed = one.assign(row_size=("profile", [n], {"sample_dimension": "obs"}))
+        xr.testing.assert_identical(xr_pi.potential_intensity(packed), expected)
+
+    # A ragged list of columns can itself carry complete profiles along an independent axis.
+    columns = _scalar_surface_grid(xr, ("obs", "lev"))
+    columns["count"] = ("station", [1, 1], {"sample_dimension": "obs"})
+    out = xr_pi.potential_intensity(columns, **_HYBRID_NAMES)
+    assert out.vmax.dims == ("obs",) and np.all(out.status.values == 0)
 
 
 def test_xarray_discovery_reads_no_chunk_of_a_lazy_coordinate():
