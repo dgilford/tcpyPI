@@ -1670,9 +1670,14 @@ def test_xarray_scalar_surface_and_reference_pressures_are_not_levels():
             out = xr_pi.potential_intensity(settled, **named)
             np.testing.assert_array_equal(out["vmax"].values, expected, err_msg=name)
 
-    # Profiles indexed by their surface pressure: units of pressure do not make it a level
-    # axis, and the latitude of each profile makes it the dimension of the columns.
-    for attrs in (surface, {"units": "Pa", "long_name": "Surface air pressure"}):
+    # The identifier and pressure units can still describe a surface quantity, even
+    # when the barometer coordinate increases downwards.
+    for attrs in (
+        surface,
+        {"units": "Pa", "long_name": "Surface air pressure"},
+        {"units": "Pa", "long_name": "Surface air pressure", "positive": "down"},
+        {"units": "Pa", "standard_name": "air_pressure_at_mean_sea_level", "positive": "down"},
+    ):
         by_ps = _scalar_surface_grid(xr, ("ps", "k"), {"ps": ("ps", [100_000.0, 90_000.0], attrs)})
         with pytest.raises(ValueError, match="Could not uniquely determine vertical dimension"):
             xr_pi.potential_intensity(by_ps, **named)
@@ -1833,6 +1838,21 @@ def test_xarray_cf_feature_identifiers_tell_a_profile_from_a_time_series(tmp_pat
     for variant in (sonde, sonde.swap_dims(obs="alt"), by_pressure, sonde.drop_vars("alt")):
         for names in ({"p": "air_pressure", **_HYBRID_NAMES}, _HYBRID_NAMES):
             assert float(xr_pi.potential_intensity(variant, **names)["vmax"]) == expected
+
+    # A single profile identifier can also label an ensemble. Member pressures at
+    # one level do not constitute a second sounding.
+    members = dataset(
+        "record",
+        2,
+        "p_air",
+        {
+            "profile_id": ((), "P1", {"cf_role": "profile_id"}),
+            "member": ("record", [0, 1], {"standard_name": "realization"}),
+        },
+    )
+    for variant in (members, members.set_coords("p_air").swap_dims(record="p_air")):
+        with pytest.raises(ValueError, match="cannot be the vertical dimension"):
+            xr_pi.potential_intensity(variant, p="p_air", **_HYBRID_NAMES)
 
     # Without the identifier those coordinates read as the stations or records of a table,
     # and the error says how to declare the profile.

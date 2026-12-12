@@ -306,44 +306,15 @@ def _holds_nominal_levels(da: Any) -> bool:
     return not _MODEL_LEVEL_WORDS.isdisjoint(words) and not _PRESSURE_FIELD_RE.search(long_name)
 
 
-def _is_surface_or_reference_pressure(attrs: dict[str, Any]) -> bool:
-    """Return whether ``attrs`` declare a pressure that is not the pressure of a level.
-
-    Such are the surface and sea-level pressure of a column and the constant of a hybrid
-    formula (CAM ``P0``, "reference pressure"), by CF ``standard_name`` or by ``long_name``.
-    """
-    std_name = (_norm_std_name(attrs) or "").lower()
-    if std_name:
-        return (
-            "pressure" in std_name
-            and std_name != "air_pressure"
-            and not std_name.endswith("_coordinate")
-        )
-    long_name = " ".join(re.findall(r"[a-z0-9]+", _attr_text(attrs, "long_name").lower()))
-    return bool(_SURFACE_PRESSURE_RE.search(long_name))
-
-
 def _describes_the_surface(attrs: dict[str, Any]) -> bool:
-    """Return whether ``attrs`` describe the surface of a column, not one of its levels.
-
-    Such are its surface, sea-level or reference pressure, and anything with a CF
-    ``standard_name`` of the surface: ``surface_altitude`` is the elevation of a station.
-    """
-    std_name = (_norm_std_name(attrs) or "").lower()
-    return std_name.startswith("surface_") or _is_surface_or_reference_pressure(attrs)
-
-
-def _is_other_pressure(attrs: dict[str, Any]) -> bool:
-    """Return whether ``attrs`` declare something other than the air pressure of a level.
-
-    A CF ``standard_name`` settles it, as it does for the other fields: a model level number
-    or a surface pressure under a name from the pressure list is not the pressure. So does a
-    ``long_name`` that speaks of the surface, sea-level or reference pressure.
-    """
-    std_name = (_norm_std_name(attrs) or "").lower()
-    return (bool(std_name) and std_name != "air_pressure") or _is_surface_or_reference_pressure(
-        attrs
-    )
+    """Surface quantities and reference pressures can accompany every level of a sounding."""
+    std = (_norm_std_name(attrs) or "").lower()
+    if std:
+        return std.startswith("surface_") or (
+            "pressure" in std and std != "air_pressure" and not std.endswith("_coordinate")
+        )
+    words = " ".join(re.findall(r"[a-z0-9]+", _attr_text(attrs, "long_name").lower()))
+    return bool(_SURFACE_PRESSURE_RE.search(words))
 
 
 def _bounds_variable_names(ds: Any) -> set[str]:
@@ -356,34 +327,19 @@ def _bounds_variable_names(ds: Any) -> set[str]:
     return names
 
 
-def _has_vertical_axis_attrs(coord: Any) -> bool:
-    """Return whether ``coord`` carries CF ``axis="Z"`` or ``positive``.
-
-    A coordinate whose ``standard_name`` is of the surface (``surface_altitude``, with
-    ``positive="up"``) carries them as the elevation of a station and is no level axis.
-    """
+def _declares_vertical(coord: Any, *, axis_only: bool = False) -> bool:
+    """A level index may be identified by name or units; an auxiliary axis needs Z or positive."""
     attrs = coord.attrs
-    if (_norm_std_name(attrs) or "").lower().startswith("surface_"):
+    if _describes_the_surface(attrs):
         return False
-    return _attr_text(attrs, "axis").upper() == "Z" or _attr_text(attrs, "positive").lower() in (
+    if _attr_text(attrs, "axis").upper() == "Z" or _attr_text(attrs, "positive").lower() in (
         "up",
         "down",
-    )
-
-
-def _declares_vertical(coord: Any) -> bool:
-    """Return whether the attributes of ``coord`` declare a vertical coordinate.
-
-    CF identifies one by ``axis="Z"``, by ``positive``, or by units of pressure alone (CF
-    conventions, section 4.3). A surface, sea-level or reference pressure has those units
-    and is no level.
-    """
-    if _has_vertical_axis_attrs(coord):
+    ):
         return True
-    if _describes_the_surface(coord.attrs):
-        return False
-    return (
-        (_norm_std_name(coord.attrs) or "").lower() in _VERTICAL_STD_NAMES
+    return not axis_only and (
+        str(coord.name).lower() in _VERTICAL_DIM_NAMES
+        or (_norm_std_name(attrs) or "").lower() in _VERTICAL_STD_NAMES
         or _da_has_pressure_units(coord)
         or _holds_nominal_levels(coord)
     )
@@ -480,8 +436,10 @@ def _vertical_axes(da: Any, horiz_dims: set[Any]) -> _VerticalAxes:
             continue
         if index is not None and _declares_non_vertical(index):
             continue
-        level = str(dim).lower() in _VERTICAL_DIM_NAMES or (
-            index is not None and _declares_vertical(index)
+        level = (
+            _declares_vertical(index)
+            if index is not None
+            else str(dim).lower() in _VERTICAL_DIM_NAMES
         )
         if (
             not level
@@ -493,16 +451,14 @@ def _vertical_axes(da: Any, horiz_dims: set[Any]) -> _VerticalAxes:
         ):
             continue
         possible.append(dim)
-        if level or any(_has_vertical_axis_attrs(c) for c in along):
+        if level or any(_declares_vertical(c, axis_only=True) for c in along):
             declared.append(dim)
 
     scalar_level = next(
         (
             name
             for name, coord in da.coords.items()
-            if coord.ndim == 0
-            and not _describes_the_surface(coord.attrs)
-            and (str(name).lower() in _VERTICAL_DIM_NAMES or _declares_vertical(coord))
+            if coord.ndim == 0 and _declares_vertical(coord)
         ),
         None,
     )
@@ -670,24 +626,16 @@ def _detect_humidity(
     ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool, axes: _VerticalAxes
 ) -> tuple[str, _HumidityKind]:
     """Return ``(name, kind)`` of the single humidity profile variable in ``ds``."""
-    found: dict[_HumidityKind, list[str]] = {"mixing_ratio": [], "specific_humidity": []}
-    t_vertical = axes.candidates
+    found: list[tuple[str, _HumidityKind]] = []
     grid_dims = set(t_da.dims) | horiz_dims
-    for k, var in ds.data_vars.items():
-        kind = _classify_humidity(str(k), var, assume_si_units, t_vertical, grid_dims)
+    for name, var in ds.data_vars.items():
+        kind = _classify_humidity(str(name), var, assume_si_units, axes.candidates, grid_dims)
         if kind is not None:
-            found[kind].append(str(k))
-    mr_cands = found["mixing_ratio"]
-    sh_cands = found["specific_humidity"]
-    if len(mr_cands) + len(sh_cands) > 1:
-        raise ValueError(
-            f"Multiple humidity variables found (mixing_ratio={mr_cands!r}, "
-            f"specific_humidity={sh_cands!r}); pass one explicitly."
-        )
-    if mr_cands:
-        return mr_cands[0], "mixing_ratio"
-    if sh_cands:
-        return sh_cands[0], "specific_humidity"
+            found.append((str(name), kind))
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise ValueError(f"Multiple humidity variables found {found!r}; pass one explicitly.")
     has_q = any(str(k).lower() == "q" for k in ds.data_vars)
     q_hint = (
         "Variable 'q' lacks unambiguous CF specific_humidity metadata; pass "
@@ -720,18 +668,17 @@ def _pressure_candidates(
     for key, var in ds.variables.items():
         name = str(key)
         is_index = key == axis
-        is_field = (_norm_std_name(var.attrs) or "").lower() == "air_pressure"
+        std = (_norm_std_name(var.attrs) or "").lower()
+        is_field = std == "air_pressure"
         is_alias = name.lower() in _PRESSURE_COORD_NAMES
         if not (is_index or is_field or is_alias) or key in bounds:
             continue
         if not set(var.dims) <= grid_dims or not any(d in var.dims for d in vertical):
             continue
         da = ds[key]
-        if (
-            _is_other_pressure(var.attrs)
-            or _is_perturbation_var(var.attrs)
-            or _holds_nominal_levels(da)
-        ):
+        if (std and not is_field) or _describes_the_surface(var.attrs):
+            continue
+        if _is_perturbation_var(var.attrs) or _holds_nominal_levels(da):
             continue
         if var.ndim == 1 and axes.conflict(var.dims[0]) is not None:
             continue
@@ -796,7 +743,9 @@ def _feature_dims(variables: Any, sizes: Any, feature_type: str = "") -> set[Any
     """Dimensions explicitly indexing features, station times or samples of multiple instances."""
     columns: set[Any] = set()
     for name, var in variables.items():
-        if _attr_text(var.attrs, "cf_role"):
+        if _attr_text(var.attrs, "cf_role") or (
+            var.ndim == 1 and _norm_std_name(var.attrs) == "realization"
+        ):
             columns.update(var.dims)
         if feature_type.lower() == "timeseries" and (
             str(name).lower() == "time"
