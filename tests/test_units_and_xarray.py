@@ -40,6 +40,26 @@ def test_top_level_import_does_not_eagerly_import_xarray_or_pint():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+@pytest.mark.parametrize("quantified", [False, True])
+def test_eager_pi_preserves_masked_dask_observations(quantified):
+    da = pytest.importorskip("dask.array")
+    fx = SOUNDING_FIXTURES["example"]
+    sst = da.from_array(np.ma.array([fx.sst, fx.sst], mask=[True, False]), chunks=1)
+    inputs = dict(sst=sst, msl=fx.msl, p=fx.p, t=fx.t, mixing_ratio=fx.r)
+    if quantified:
+        ureg = pytest.importorskip("pint").UnitRegistry()
+        units = dict(sst="K", msl="Pa", p="Pa", t="K", mixing_ratio="kg/kg")
+        inputs = {k: ureg.Quantity(value, units[k]) for k, value in inputs.items()}
+
+    result = potential_intensity(**inputs)
+    assert list(result.status) == [
+        PotentialIntensityStatus.MISSING_SST,
+        PotentialIntensityStatus.OK,
+    ]
+    wind = result.vmax.magnitude if quantified else result.vmax
+    assert np.isnan(wind[0]) and np.isfinite(wind[1])
+
+
 def test_pint_quantities_without_xarray():
     pint = pytest.importorskip("pint")
     ureg = pint.UnitRegistry()

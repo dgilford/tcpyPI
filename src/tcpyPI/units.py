@@ -93,6 +93,10 @@ def as_float_array(values: Any) -> np.ndarray:
     ``np.asarray`` drops the mask of a masked array and exposes the value stored under it,
     which would then be solved as if it had been observed.
     """
+    # This boundary is eager. Dask's __array__ can strip the mask from the
+    # computed chunks before the isinstance check ever sees it.
+    if hasattr(values, "__dask_graph__"):
+        values = values.compute()
     if isinstance(values, np.ma.MaskedArray):
         return np.ma.filled(values.astype(np.float64), np.nan)
     return np.asarray(values, dtype=np.float64)
