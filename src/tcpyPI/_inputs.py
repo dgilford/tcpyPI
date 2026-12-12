@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
@@ -20,6 +21,16 @@ class PIInputs(NamedTuple):
     t: Any
     humidity: Any
     humidity_kind: HumidityKind
+
+    @classmethod
+    def from_si(cls, arrays: Sequence[Any], kind: HumidityKind) -> PIInputs:
+        """Materialize one SI batch, including masked arrays passed by Dask."""
+        sst, msl, p, t, humidity = map(as_float_array, arrays)
+        return cls(sst, msl, p, t, humidity, kind)
+
+    def arrays(self) -> tuple[Any, ...]:
+        """The two surface fields followed by the three profiles, in solver order."""
+        return self.sst, self.msl, self.p, self.t, self.humidity
 
     def arguments(self) -> dict[str, Any]:
         """Keyword arguments for the PI calculation, including exactly one humidity field."""
@@ -64,5 +75,4 @@ def pi_arrays(
             (kind, humidity, "kg/kg"),
         ]
     )
-    surface, pressure, levels, temperature, water = map(as_float_array, magnitudes)
-    return PIInputs(surface, pressure, levels, temperature, water, kind), registry
+    return PIInputs.from_si(magnitudes, kind), registry
