@@ -1612,6 +1612,28 @@ def test_xarray_near_surface_humidity_is_not_the_humidity_profile():
     np.testing.assert_array_equal(out["vmax"].values, expected)
 
 
+def test_humidity_uses_the_declared_quantity_before_grib_and_variable_aliases():
+    xr = pytest.importorskip("xarray")
+    import tcpyPI.xarray as xr_pi
+
+    grid = _hybrid_grid(xr)
+    expected = xr_pi.potential_intensity(grid, mixing_ratio="q")
+    grid.q.attrs.update(GRIB_cfName="humidity_mixing_ratio", GRIB_shortName="q")
+    xr.testing.assert_identical(xr_pi.potential_intensity(grid), expected)
+
+    grid.q.attrs["GRIB_cfName"] = "relative_humidity"
+    with pytest.raises(ValueError, match="humidity"):
+        xr_pi.identify_dataset_variables(grid)
+    grid.q.attrs.update(
+        standard_name="mass_fraction_of_cloud_ice_in_air", GRIB_cfName="specific_humidity"
+    )
+    with pytest.raises(ValueError, match="humidity"):
+        xr_pi.identify_dataset_variables(grid)
+
+    grid.q.attrs["standard_name"] = "humidity_mixing_ratio"
+    xr.testing.assert_identical(xr_pi.potential_intensity(grid), expected)
+
+
 def test_xarray_grib_humidity_accepts_udunits_dot_multiplication():
     """A bare GRIB ``q`` is specific humidity in ``kg.kg-1`` as in ``kg kg-1``."""
     xr = pytest.importorskip("xarray")

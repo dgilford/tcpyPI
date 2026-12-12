@@ -217,8 +217,8 @@ def _attr_text(attrs: dict[str, Any], key: str) -> str:
     return str(attrs.get(key, "")).strip()
 
 
-def _norm_std_name(attrs: dict[str, Any]) -> str | None:
-    raw = attrs.get("standard_name")
+def _norm_std_name(attrs: dict[str, Any], key: str = "standard_name") -> str | None:
+    raw = attrs.get(key)
     if raw is None:
         return None
     s = str(raw).strip()
@@ -595,28 +595,23 @@ def _classify_humidity(
     """
     if not set(var.dims) <= grid_dims or not any(d in var.dims for d in t_vertical):
         return None
-    std = _norm_std_name(var.attrs)
+    std = _norm_std_name(var.attrs) or _norm_std_name(var.attrs, "GRIB_cfName")
     units_str = _norm_units(var.attrs)
-    if std == "relative_humidity" or units_str in _RELATIVE_HUMIDITY_UNITS:
+    if units_str in _RELATIVE_HUMIDITY_UNITS:
         return None
-    mr_rule = _FIELD_RULES["mixing_ratio"]
-    sh_rule = _FIELD_RULES["specific_humidity"]
-    name_low = name.lower()
-    if _da_has_humidity_ratio_units(var, allow_missing=assume_si_units):
-        # Consult explicit CF standard_name / GRIB_cfName BEFORE variable-name aliases!
-        if std in mr_rule.cf_names:
-            return "mixing_ratio"
-        if std in sh_rule.cf_names or _attr_text(var.attrs, "GRIB_cfName") in sh_rule.cf_names:
-            return "specific_humidity"
-        if std is None and name_low in mr_rule.names:
-            return "mixing_ratio"
-        if std is None and name_low in sh_rule.names:
-            return "specific_humidity"
+    if not _da_has_humidity_ratio_units(var, allow_missing=assume_si_units):
+        return None
+    # A declared quantity takes precedence over both the variable name and short name.
+    for kind in ("mixing_ratio", "specific_humidity"):
+        rule = _FIELD_RULES[kind]
+        matches = std in rule.cf_names if std else name.lower() in rule.names
+        if matches:
+            return kind
     # A bare GRIB shortName ('q') is trusted only with explicit, unambiguous kg/kg units.
     if (
         std is None
-        and _attr_text(var.attrs, "GRIB_shortName").lower() in sh_rule.grib_short_names
-        and _da_has_humidity_ratio_units(var, allow_missing=False)
+        and _attr_text(var.attrs, "GRIB_shortName").lower()
+        in _FIELD_RULES["specific_humidity"].grib_short_names
         and (_da_is_pint(var) or undotted_cf_unit(units_str) in _GRIB_MASS_RATIO_UNITS)
     ):
         return "specific_humidity"
