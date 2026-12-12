@@ -19,6 +19,16 @@ class ParcelStatus(IntEnum):
     SOLVER_NONCONVERGENCE = 32
 
 
+class SolverTier(IntEnum):
+    """Highest equilibrium search stage reached by one PI calculation."""
+
+    NOT_RUN = -1
+    ORDINARY = 0
+    REFINED = 1
+    GLOBAL = 2
+    EXCEPTIONAL = 3
+
+
 class PotentialIntensityStatus(IntEnum):
     """Mutually exclusive per-column outcome of a potential intensity calculation.
 
@@ -57,6 +67,12 @@ class PotentialIntensityStatus(IntEnum):
 VALID_STATUS_MAX: int = 9
 
 # Plain integer constants for zero-overhead use inside Numba @njit kernels.
+TIER_NOT_RUN = int(SolverTier.NOT_RUN)
+TIER_ORDINARY = int(SolverTier.ORDINARY)
+TIER_REFINED = int(SolverTier.REFINED)
+TIER_GLOBAL = int(SolverTier.GLOBAL)
+TIER_EXCEPTIONAL = int(SolverTier.EXCEPTIONAL)
+
 PARCEL_OK: int = int(ParcelStatus.OK)
 PARCEL_NO_BUOYANCY: int = int(ParcelStatus.NO_BUOYANCY)
 PARCEL_TOP_TRUNCATED: int = int(ParcelStatus.TOP_TRUNCATED)

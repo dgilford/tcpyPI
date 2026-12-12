@@ -163,6 +163,7 @@ class ColumnSolution(NamedTuple):
     residual: float
     evaluations: int  # evaluations of F; the parcel ascents spent on bounds are not counted
     multiple_equilibria: bool
+    solver_tier: int
 
 
 @njit
@@ -181,9 +182,11 @@ def _invalid_rmw_state(pi_failure_status: int) -> RmwState:
 
 
 @njit
-def _failed_column(status: int, evaluations: int) -> ColumnSolution:
+def _failed_column(status: int, evaluations: int, tier: int) -> ColumnSolution:
     nan = math.nan
-    return ColumnSolution(nan, nan, nan, nan, status, nan, nan, nan, nan, nan, evaluations, False)
+    return ColumnSolution(
+        nan, nan, nan, nan, status, nan, nan, nan, nan, nan, evaluations, False, tier
+    )
 
 
 @njit
@@ -350,6 +353,7 @@ def _finalize_equilibrium(
     ctx: ColumnContext,
     evaluations: int,
     multiple_equilibria: bool,
+    tier: int,
 ) -> ColumnSolution:
     state = root.state_best
     opts = ctx.opts
@@ -377,6 +381,7 @@ def _finalize_equilibrium(
         residual=root.f_rmw,
         evaluations=evaluations,
         multiple_equilibria=multiple_equilibria,
+        solver_tier=tier,
     )
 
 

@@ -62,7 +62,7 @@ from tcpyPI._equilibria import (
 )
 from tcpyPI._numba import NUMBA_DISABLED
 from tcpyPI.parcel import lift_parcel_prepared, prepare_sounding
-from tcpyPI.status import PARCEL_NO_BUOYANCY, PARCEL_OK, PARCEL_TOP_TRUNCATED
+from tcpyPI.status import PARCEL_NO_BUOYANCY, PARCEL_OK, PARCEL_TOP_TRUNCATED, SolverTier
 from tcpyPI.thermodynamics import mixing_ratio, saturation_vapor_pressure
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -706,7 +706,8 @@ def test_lowest_equilibrium_finds_a_wedge_narrower_than_a_sweep_cell(ck_cd):
     f_below, s_below = _eval_ctx_residual(93_126.0, ctx)
     f_above, s_above = _eval_ctx_residual(93_128.0, ctx)
     assert s_below.ok and s_above.ok and f_below < -2000.0 and -2.0 < f_above < 0.0
-    found, root, _ = lowest_equilibrium(93_126.0, 93_128.0, cand, False, ctx)
+    found, root, _, tier = lowest_equilibrium(93_126.0, 93_128.0, cand, False, ctx)
+    assert tier == SolverTier.EXCEPTIONAL
     assert found and root.err == 0 and not root.is_jump
     assert 93_126.97 < root.p_rmw < 93_127.0
     assert abs(root.f_rmw) <= 1e-8
@@ -731,7 +732,7 @@ def test_switch_bisection_stops_once_the_sign_of_f_is_settled_on_both_sides():
         same_side_as_lo = (state.p_outflow > p_split) == (s_lo.p_outflow > p_split)
         assert (f < 0.0) == same_side_as_lo
     # The sweep that meets this switch finds the root above it without closing onto the switch.
-    found, root, sweep_evals = lowest_equilibrium(93_126.0, 93_140.0, cand, False, ctx)
+    found, root, sweep_evals, _ = lowest_equilibrium(93_126.0, 93_140.0, cand, False, ctx)
     assert found and root.p_rmw == pytest.approx(93_131.8748, abs=1e-3)
     assert sweep_evals <= 12
 
@@ -1064,13 +1065,14 @@ def test_uniqueness_proof_and_sweeps_on_single_root_and_era5_multi_root_profiles
     """An ordinary profile is proved single-root; a bimodal one is left to the sweeps."""
     # Ordinary deep-tropical profile: F > 0 is shown up to a point below the root, G' < 1 beyond.
     ctx, f_msl, state_msl, cand = _candidate(EXAMPLE)
-    proved, p_clear, p_neg = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
+    proved, p_clear, p_neg, tier = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
+    assert tier == SolverTier.ORDINARY
     assert proved
     assert ctx.p_floor < p_clear < cand.p_rmw
     # The sweeps agree: the highest equilibrium is the candidate and there is none below it.
-    upper, _ = highest_equilibrium(f_msl, state_msl, ctx.p_msl, cand, True, ctx)
+    upper, _, _ = highest_equilibrium(f_msl, state_msl, ctx.p_msl, cand, True, ctx)
     assert upper.err == 0 and upper.p_rmw == cand.p_rmw
-    found, _, _ = lowest_equilibrium(
+    found, _, _, _ = lowest_equilibrium(
         ctx.p_floor, cand.p_rmw - _DISTINCT_ROOT_SEP_PA, cand, True, ctx
     )
     assert found is False
@@ -1078,18 +1080,19 @@ def test_uniqueness_proof_and_sweeps_on_single_root_and_era5_multi_root_profiles
     # A strong storm sits far below the surface: G' < 1 does not hold all the way up, so the
     # proof also has to show F < 0 from the top down to a point above the root.
     ctx, f_msl, _, cand = _candidate(EXAMPLE, ck_cd=1.5)
-    proved, p_clear, p_neg = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
+    proved, p_clear, p_neg, tier = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
+    assert tier == SolverTier.REFINED
     assert proved
     assert p_clear < cand.p_rmw < p_neg < launch_pressure_cap(ctx.env, ctx.opts)
 
     # Bimodal ERA5 multi-root profile: the proof is undecided and the sweeps isolate both roots.
     mozambique = corpus_sounding("era5_multiroot_mozambique_channel_aug_2020")
     ctx, f_msl, state_msl, cand = _candidate(mozambique)
-    proved, p_clear, p_neg = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
+    proved, p_clear, p_neg, _ = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
     assert not proved
-    upper, evals_upper = highest_equilibrium(f_msl, state_msl, p_neg, cand, True, ctx)
+    upper, evals_upper, _ = highest_equilibrium(f_msl, state_msl, p_neg, cand, True, ctx)
     assert upper.err == 0
-    found, lower, evals_lower = lowest_equilibrium(
+    found, lower, evals_lower, _ = lowest_equilibrium(
         p_clear, upper.p_rmw - _DISTINCT_ROOT_SEP_PA, cand, True, ctx
     )
     assert found is True
@@ -1475,7 +1478,8 @@ def test_lowest_equilibrium_fails_loudly_below_surface_air_vapor_pole():
     f_msl, s_msl = _eval_ctx_residual(101_000.0, ctx)
     assert s_msl.ok
     hint, _ = predict_root(f_msl, s_msl, ctx)
-    found, root, _ = lowest_equilibrium(p_bad, 100_000.0, hint, False, ctx)
+    found, root, _, tier = lowest_equilibrium(p_bad, 100_000.0, hint, False, ctx)
+    assert tier == SolverTier.GLOBAL
     assert not found
     assert root.err == int(Status.UNPHYSICAL_INPUT)
 

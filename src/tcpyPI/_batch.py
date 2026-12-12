@@ -34,6 +34,8 @@ from .status import (
     STATUS_MISSING_PRESSURE,
     STATUS_MISSING_SST,
     STATUS_UNPHYSICAL_INPUT,
+    TIER_NOT_RUN,
+    TIER_ORDINARY,
 )
 
 # 64 columns * 1 byte (uint8 status) == 64 bytes (one CPU cache line), preventing false sharing.
@@ -87,11 +89,11 @@ def solve_pi_column(
 ) -> ColumnSolution:
     """Solve Bister & Emanuel (2002) potential intensity for one SI sounding column."""
     if math.isnan(sst):
-        return _failed_column(STATUS_MISSING_SST, 0)
+        return _failed_column(STATUS_MISSING_SST, 0, TIER_NOT_RUN)
     if not math.isnan(opts.sst_min) and _MIN_VALID_SST_K < sst <= opts.sst_min:
-        return _failed_column(STATUS_COLD_SST, 0)
+        return _failed_column(STATUS_COLD_SST, 0, TIER_NOT_RUN)
     if math.isnan(p_msl):
-        return _failed_column(STATUS_MISSING_PRESSURE, 0)
+        return _failed_column(STATUS_MISSING_PRESSURE, 0, TIER_NOT_RUN)
 
     env, prep_code = prepare_sounding(
         p,
@@ -105,51 +107,52 @@ def solve_pi_column(
         use_shared_p,
     )
     if prep_code != 0:
-        return _failed_column(prep_code, 0)
+        return _failed_column(prep_code, 0, TIER_NOT_RUN)
     if not math.isfinite(sst) or sst <= _MIN_VALID_SST_K or sst >= _MAX_VALID_SST_K:
-        return _failed_column(STATUS_UNPHYSICAL_INPUT, 0)
+        return _failed_column(STATUS_UNPHYSICAL_INPUT, 0, TIER_NOT_RUN)
     if not math.isfinite(p_msl) or p_msl <= 0.0:
-        return _failed_column(STATUS_UNPHYSICAL_INPUT, 0)
+        return _failed_column(STATUS_UNPHYSICAL_INPUT, 0, TIER_NOT_RUN)
     ctx, ctx_status = make_column_context(sst, p_msl, env, opts, thermo)
     if ctx_status != 0:
-        return _failed_column(ctx_status, 0)
+        return _failed_column(ctx_status, 0, TIER_NOT_RUN)
 
     evals = 1
     f_msl, state_msl = _eval_ctx_residual(p_msl, ctx)
     if not state_msl.ok:
-        return _failed_column(state_msl.failure_status, evals)
+        return _failed_column(state_msl.failure_status, evals, TIER_ORDINARY)
 
     # Common case: one candidate equilibrium and a proof that it is the only one.
     cand, ev_cand = predict_root(f_msl, state_msl, ctx)
     evals += ev_cand
     has_cand = cand.err == 0
     if not has_cand and cand.err != STATUS_HYPERCANE_NO_EQUILIBRIUM:
-        return _failed_column(cand.err, evals)
+        return _failed_column(cand.err, evals, TIER_ORDINARY)
     p_pos, p_neg = ctx.p_floor, ctx.p_msl  # F > 0 below p_pos, F < 0 above p_neg
     if has_cand and not cand.is_jump:
-        proved, p_pos, p_neg = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
+        proved, p_pos, p_neg, tier = is_only_equilibrium(cand.p_rmw, f_msl, ctx)
         if proved:
-            return _finalize_equilibrium(cand, ctx, evals, False)
+            return _finalize_equilibrium(cand, ctx, evals, False, tier)
 
     # Rare case: sweep for the highest and the lowest equilibrium.
-    root_upper, ev_upper = highest_equilibrium(f_msl, state_msl, p_neg, cand, has_cand, ctx)
+    root_upper, ev_upper, tier = highest_equilibrium(f_msl, state_msl, p_neg, cand, has_cand, ctx)
     evals += ev_upper
     if root_upper.err != 0:
-        return _failed_column(root_upper.err, evals)
+        return _failed_column(root_upper.err, evals, tier)
     multiple_equilibria = False
     root_selected = root_upper
     limit = min(root_upper.p_rmw - _DISTINCT_ROOT_SEP_PA, launch_pressure_cap(env, opts))
     if limit > p_pos:
-        has_deep, r_deep, ev_deep = lowest_equilibrium(p_pos, limit, cand, has_cand, ctx)
+        has_deep, r_deep, ev_deep, deep_tier = lowest_equilibrium(p_pos, limit, cand, has_cand, ctx)
+        tier = max(tier, deep_tier)
         evals += ev_deep
         if r_deep.err != 0:
-            return _failed_column(r_deep.err, evals)
+            return _failed_column(r_deep.err, evals, tier)
         if has_deep:
             multiple_equilibria = True
             if opts.prefer_lower_equilibrium:
                 root_selected = r_deep
 
-    return _finalize_equilibrium(root_selected, ctx, evals, multiple_equilibria)
+    return _finalize_equilibrium(root_selected, ctx, evals, multiple_equilibria, tier)
 
 
 @njit

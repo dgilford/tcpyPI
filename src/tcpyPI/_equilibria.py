@@ -24,6 +24,7 @@ from ._bounds import (
     g_slope_bounds,
     g_slope_bounds_by_outflow,
     launch_pressure_cap,
+    needs_full_cape_bounds,
 )
 from ._column import (
     _ROOT_TOL_PA,
@@ -35,7 +36,14 @@ from ._column import (
     _search_failure,
 )
 from ._numba import njit
-from .status import STATUS_HYPERCANE_NO_EQUILIBRIUM, STATUS_SOLVER_NONCONVERGENCE
+from .status import (
+    STATUS_HYPERCANE_NO_EQUILIBRIUM,
+    STATUS_SOLVER_NONCONVERGENCE,
+    TIER_EXCEPTIONAL,
+    TIER_GLOBAL,
+    TIER_ORDINARY,
+    TIER_REFINED,
+)
 
 # --- Uniqueness proof ---
 # Window ratios b / a tried, widest first, by the ascent-free exclusion from the floor.
@@ -74,13 +82,16 @@ _SWEEP_MAX_STEPS: int = 20000
 
 
 @njit
-def is_only_equilibrium(r0: float, f_msl: float, ctx: ColumnContext) -> tuple[bool, float, float]:
+def is_only_equilibrium(
+    r0: float, f_msl: float, ctx: ColumnContext
+) -> tuple[bool, float, float, int]:
     """Try to prove that ``r0`` is the only equilibrium on ``[p_floor, p_msl]``.
 
-    Returns ``(proved, a, b)``. In either case ``F > 0`` on ``[p_floor, a)`` and ``F < 0`` on
+    Returns ``(proved, a, b, tier)``. In either case ``F > 0`` on ``[p_floor, a)`` and ``F < 0`` on
     ``(b, min(p_msl, p_cap)]``; ``proved=False`` means undecided, never that a second
     equilibrium exists.
     """
+    tier = TIER_ORDINARY
     env = ctx.env
     opts = ctx.opts
     p_msl = ctx.p_msl
@@ -89,7 +100,7 @@ def is_only_equilibrium(r0: float, f_msl: float, ctx: ColumnContext) -> tuple[bo
     a = ctx.p_floor
     b = b_cert
     if a >= b_cert:
-        return False, a, b
+        return False, a, b, tier
 
     # Above p_cap the launch is capped, so G is constant there and F falls with slope -1:
     # that zone holds the root G(p_cap) if it lies inside, and no root otherwise.
@@ -97,11 +108,11 @@ def is_only_equilibrium(r0: float, f_msl: float, ctx: ColumnContext) -> tuple[bo
     in_const_zone = r0 >= p_cap
     if in_const_zone:
         if abs(r0 - g_const) > _CONSTANT_ZONE_ROOT_TOL_PA:
-            return False, a, b
+            return False, a, b, tier
         top = p_cap
     else:
         if p_msl > p_cap and g_const >= p_cap:
-            return False, a, b
+            return False, a, b, tier
         top = r0
 
     t_warmest = env.T[0]
@@ -120,7 +131,7 @@ def is_only_equilibrium(r0: float, f_msl: float, ctx: ColumnContext) -> tuple[bo
         if not advanced:
             break
     if in_const_zone and a >= top:
-        return True, a, b
+        return True, a, b, tier
 
     # 2. One ascent per step: G >= g on [a, top] gives F > 0 on [a, g). The steps close in on a
     # root below p_cap only linearly, so one slope bound G' < 1 on [a, b] finishes the job; b
@@ -129,37 +140,41 @@ def is_only_equilibrium(r0: float, f_msl: float, ctx: ColumnContext) -> tuple[bo
     slope_try = _SLOPE_TRY_FRAC if opts.dissipative_heating else _SLOPE_TRY_FRAC_NO_DISSIPATION
     w_try = slope_try * b_cert
     slope_tries = 0
+    if needs_full_cape_bounds(ctx):
+        tier = TIER_REFINED
     for _ in range(_MAX_EXCLUSION_STEPS):
         tried = False
         if not in_const_zone and top - a <= w_try and (slope_tries == 0 or b - top <= w_try):
             dg_lo, dg_hi, ok = g_slope_bounds(a, b, ctx)
             if ok and dg_hi < 1.0:
-                return True, a, b
+                return True, a, b, tier
+            tier = TIER_REFINED
             slope_tries += 1
             if slope_tries == _MAX_SLOPE_TRIES or (ok and dg_lo >= 1.0):
-                return False, a, b
+                return False, a, b, tier
             tried = True
             w_try = _SLOPE_RETRY_SHRINK * max(top - a, b - top)
         if in_const_zone or top - a > w_try:
             g, ok_g = fast_g_lower_bound(a, top, ctx)
             if not ok_g:
-                return False, a, b
+                return False, a, b, tier
             if in_const_zone and g > top:
-                return True, top, b
+                return True, top, b, tier
             stalled = g - a <= max(1.0, _STALL_FRAC * (top - a))
             a = max(a, min(g, top))
         else:
             _, g, ok_g = exact_g_interval_bounds(top, b, ctx)
             if not ok_g:
-                return False, a, b
+                return False, a, b, tier
             stalled = b - g <= max(1.0, _STALL_FRAC * (b - top))
             b = min(b, max(g, top))
         if stalled:
             if in_const_zone or tried:
-                return False, a, b
+                return False, a, b, tier
+            tier = TIER_REFINED
             _, dg_hi, ok = g_slope_bounds(a, b, ctx)
-            return ok and dg_hi < 1.0, a, b
-    return False, a, b
+            return ok and dg_hi < 1.0, a, b, tier
+    return False, a, b, tier
 
 
 @njit
@@ -235,7 +250,7 @@ def highest_equilibrium(
     hint: RefinedRoot,
     has_hint: bool,
     ctx: ColumnContext,
-) -> tuple[RefinedRoot, int]:
+) -> tuple[RefinedRoot, int, int]:
     """Highest equilibrium on ``[p_floor, p_msl]`` by a downward sweep.
 
     ``F < 0`` is known on ``(p_neg, min(p_msl, p_cap)]`` (pass ``p_msl`` if nothing is known).
@@ -255,25 +270,26 @@ def highest_equilibrium(
     is evaluated on both sides of it, and the cell ends there, so that the slope bound of one
     block applies to it.
 
-    Returns ``(root, evaluations)``; ``root.err`` is ``STATUS_HYPERCANE_NO_EQUILIBRIUM`` when the
-    sweep reaches the floor.
+    Returns ``(root, evaluations, tier)``. Reaching the floor without a root gives
+    ``STATUS_HYPERCANE_NO_EQUILIBRIUM``.
     """
+    tier = TIER_GLOBAL
     p_msl = ctx.p_msl
     lo = ctx.p_floor
     none = _search_failure(STATUS_HYPERCANE_NO_EQUILIBRIUM, state_msl)
     if lo > p_msl:
-        return none, 0
+        return none, 0, tier
     if abs(f_msl) <= _ROOT_TOL_PA:
-        return RefinedRoot(0, p_msl, f_msl, state_msl, state_msl, False, 0), 0
+        return RefinedRoot(0, p_msl, f_msl, state_msl, state_msl, False, 0), 0, tier
     p_cap = launch_pressure_cap(ctx.env, ctx.opts)
     d, fd, sd, have_d = p_msl, f_msl, state_msl, True
     if p_msl > p_cap:
         # G is constant on [p_cap, p_msl], so that zone holds the root G(p_cap) or none.
         g_const = f_msl + p_msl
         if g_const >= max(p_cap, lo):
-            return RefinedRoot(0, g_const, 0.0, state_msl, state_msl, False, 0), 0
+            return RefinedRoot(0, g_const, 0.0, state_msl, state_msl, False, 0), 0, tier
         if lo >= p_cap:
-            return none, 0
+            return none, 0, tier
         d, fd = p_cap, g_const - p_cap
     x_neg, f_neg, s_neg = d, fd, sd  # last evaluated point, where F < 0
     if p_neg < d:
@@ -294,19 +310,19 @@ def highest_equilibrium(
                 evals += 1
                 fd, sd = _eval_ctx_residual(lo, ctx)
                 if not sd.ok:
-                    return _search_failure(sd.failure_status, sd), evals
+                    return _search_failure(sd.failure_status, sd), evals, tier
                 if fd >= 0.0:
                     root = _refine_eyewall_root(lo, fd, sd, x_neg, f_neg, s_neg, ctx)
-                    return root, evals + root.evals
-            return none, evals
+                    return root, evals + root.evals, tier
+            return none, evals, tier
         if d <= edge:
             # F < 0 down to the switch: step across it.
             if f_edge >= 0.0:
                 root = _refine_eyewall_root(edge, f_edge, s_edge, x_neg, f_neg, s_neg, ctx)
-                return root, evals + root.evals
+                return root, evals + root.evals, tier
             if f_below >= 0.0:  # the switch itself is the equilibrium
                 root = _refine_eyewall_root(p_below, f_below, s_below, edge, f_edge, s_edge, ctx)
-                return root, evals + root.evals
+                return root, evals + root.evals, tier
             d, fd, sd, have_d = p_below, f_below, s_below, True
             x_neg, f_neg, s_neg = d, fd, sd
             edge = -math.inf
@@ -320,7 +336,7 @@ def highest_equilibrium(
         _, g_max, ok = exact_g_interval_bounds(c, d, ctx)
         if not ok:
             fail, ev = _bound_failure(c, d, sd, ctx)
-            return fail, evals + ev
+            return fail, evals + ev, tier
         if g_max < c:
             d, have_d = c, False
             h *= 2.0
@@ -331,21 +347,22 @@ def highest_equilibrium(
             n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(c, d, ctx)
             smooth = n == 1
             if n == 2 and w <= _SWEEP_SWITCH_CELL_PA:
+                tier = TIER_EXCEPTIONAL
                 if not have_d:
                     evals += 1
                     fd, sd = _eval_ctx_residual(d, ctx)
                     if not sd.ok:
-                        return _search_failure(sd.failure_status, sd), evals
+                        return _search_failure(sd.failure_status, sd), evals, tier
                     if fd >= 0.0:
                         root = _refine_eyewall_root(d, fd, sd, x_neg, f_neg, s_neg, ctx)
-                        return root, evals + root.evals
+                        return root, evals + root.evals, tier
                     have_d = True
                     x_neg, f_neg, s_neg = d, fd, sd
                 if not have_c:
                     evals += 1
                     fc, sc = _eval_ctx_residual(c, ctx)
                     if not sc.ok:
-                        return _search_failure(sc.failure_status, sc), evals
+                        return _search_failure(sc.failure_status, sc), evals, tier
                     have_c = True
                 d_side = sd.p_outflow > p_split
                 if (sc.p_outflow > p_split) != d_side:
@@ -354,7 +371,7 @@ def highest_equilibrium(
                     )
                     evals += ev
                     if not ok:
-                        return _search_failure(s_below.failure_status, s_below), evals
+                        return _search_failure(s_below.failure_status, s_below), evals, tier
                     w_switch = w
                     c, fc, sc = edge, f_edge, s_edge
                     w = d - c
@@ -370,10 +387,10 @@ def highest_equilibrium(
                         evals += 1
                         fd, sd = _eval_ctx_residual(d, ctx)
                         if not sd.ok:
-                            return _search_failure(sd.failure_status, sd), evals
+                            return _search_failure(sd.failure_status, sd), evals, tier
                         if fd >= 0.0:
                             root = _refine_eyewall_root(d, fd, sd, x_neg, f_neg, s_neg, ctx)
-                            return root, evals + root.evals
+                            return root, evals + root.evals, tier
                         have_d = True
                         x_neg, f_neg, s_neg = d, fd, sd
                     reach = w if dg_lo >= 1.0 else min(w, -fd / (1.0 - dg_lo))
@@ -385,63 +402,67 @@ def highest_equilibrium(
                     continue
                 w_slope = _SWEEP_SHRINK * w
         if decreasing or tiny:
+            if not decreasing:
+                tier = TIER_EXCEPTIONAL
             if not have_c:
                 evals += 1
                 fc, sc = _eval_ctx_residual(c, ctx)
                 if not sc.ok:
-                    return _search_failure(sc.failure_status, sc), evals
+                    return _search_failure(sc.failure_status, sc), evals, tier
             if fc < 0.0:
                 if not (decreasing or have_d):
                     evals += 1
                     fd, sd = _eval_ctx_residual(d, ctx)
                     if not sd.ok:
-                        return _search_failure(sd.failure_status, sd), evals
+                        return _search_failure(sd.failure_status, sd), evals, tier
                     if fd >= 0.0:
                         root = _refine_eyewall_root(d, fd, sd, x_neg, f_neg, s_neg, ctx)
-                        return root, evals + root.evals
+                        return root, evals + root.evals, tier
                 d, fd, sd, have_d = c, fc, sc, True
                 x_neg, f_neg, s_neg = c, fc, sc
                 h *= 2.0
                 w_slope = 2.0 * w
                 continue
             if decreasing and has_hint and c <= hint.p_rmw <= d:
-                return hint, evals
+                return hint, evals, tier
             if not have_d:
                 evals += 1
                 fd, sd = _eval_ctx_residual(d, ctx)
                 if not sd.ok:
-                    return _search_failure(sd.failure_status, sd), evals
+                    return _search_failure(sd.failure_status, sd), evals, tier
                 if fd >= 0.0:
                     d, fd, sd = x_neg, f_neg, s_neg
             root = _refine_eyewall_root(c, fc, sc, d, fd, sd, ctx)
-            return root, evals + root.evals
+            return root, evals + root.evals, tier
         # F < 0 on (g_max, d]: the next cell is as wide as that gain, which shrinks by about G'.
         h = _SWEEP_SHRINK * w
         if g_max < d:
             h = max(h, d - g_max)
             d, have_d = g_max, False
-    return _search_failure(STATUS_SOLVER_NONCONVERGENCE, state_msl), evals
+    return _search_failure(STATUS_SOLVER_NONCONVERGENCE, state_msl), evals, tier
 
 
 @njit
 def lowest_equilibrium(
     a: float, limit: float, hint: RefinedRoot, has_hint: bool, ctx: ColumnContext
-) -> tuple[bool, RefinedRoot, int]:
+) -> tuple[bool, RefinedRoot, int, int]:
     """Lowest equilibrium in ``(a, limit]`` by an upward sweep; ``limit`` must not exceed ``p_cap``.
 
     The mirror image of :func:`highest_equilibrium`, except that ``F`` may be negative at ``a``:
     the sweep then first crosses the stretch on which ``F <= 0`` and looks for the equilibrium
     only above the point where ``F`` turns positive.
 
-    Returns ``(found, root, evaluations)``; ``root.err != 0`` reports a failed evaluation or bound.
+    Returns ``(found, root, evaluations, tier)``. A nonzero ``root.err`` reports a failed
+    evaluation or bound.
     """
+    tier = TIER_GLOBAL
     none = _search_failure(0, hint.state_best)
     if a >= limit:
-        return False, none, 0
+        return False, none, 0, tier
     evals = 1
     fa, sa = _eval_ctx_residual(a, ctx)
     if not sa.ok:
-        return False, _search_failure(sa.failure_status, sa), evals
+        return False, _search_failure(sa.failure_status, sa), evals, tier
     have_a = True
     if fa == 0.0:
         # F >= 0 up to a (it is the floor, or F > 0 below it): a is the equilibrium if F < 0
@@ -450,9 +471,9 @@ def lowest_equilibrium(
         e0 = min(limit, a + _SWEEP_MIN_CELL_PA)
         f0, s0 = _eval_ctx_residual(e0, ctx)
         if not s0.ok:
-            return False, _search_failure(s0.failure_status, s0), evals
+            return False, _search_failure(s0.failure_status, s0), evals, tier
         if f0 < 0.0:
-            return True, RefinedRoot(0, a, fa, sa, s0, False, 0), evals
+            return True, RefinedRoot(0, a, fa, sa, s0, False, 0), evals, tier
     positive = fa > 0.0  # sign of F on the stretch just below a
     x_pos, f_pos, s_pos = a, fa, sa  # last evaluated point with F > 0, once there is one
     h = _SWEEP_FIRST_CELL * a
@@ -464,15 +485,15 @@ def lowest_equilibrium(
     fe, se = fa, sa
     for _ in range(_SWEEP_MAX_STEPS):
         if a >= limit:
-            return False, none, evals
+            return False, none, evals, tier
         if a >= edge:
             # Step across the switch: the lowest [+, -] among the stretch below and its two sides.
             if positive and f_edge <= 0.0:
                 root = _refine_eyewall_root(x_pos, f_pos, s_pos, edge, f_edge, s_edge, ctx)
-                return root.err == 0, root, evals + root.evals
+                return root.err == 0, root, evals + root.evals, tier
             if f_edge > 0.0 and f_above <= 0.0:  # the switch itself is the equilibrium
                 root = _refine_eyewall_root(edge, f_edge, s_edge, p_above, f_above, s_above, ctx)
-                return root.err == 0, root, evals + root.evals
+                return root.err == 0, root, evals + root.evals, tier
             a, fa, sa, have_a = p_above, f_above, s_above, True
             positive = fa > 0.0
             if positive:
@@ -488,7 +509,7 @@ def lowest_equilibrium(
         g_min, g_max, ok = exact_g_interval_bounds(a, e, ctx)
         if not ok:
             fail, ev = _bound_failure(a, e, sa, ctx)
-            return False, fail, evals + ev
+            return False, fail, evals + ev, tier
         if g_min > e if positive else g_max < a:
             a, have_a = e, False
             h *= 2.0
@@ -500,15 +521,16 @@ def lowest_equilibrium(
             n, p_split, dg_lo, dg_hi, dg_lo_up, dg_hi_up = g_slope_bounds_by_outflow(a, e, ctx)
             smooth = n == 1
             if n == 2 and w <= _SWEEP_SWITCH_CELL_PA:
+                tier = TIER_EXCEPTIONAL
                 if not have_a:
                     evals += 1
                     fa, sa = _eval_ctx_residual(a, ctx)
                     if not sa.ok:
-                        return False, _search_failure(sa.failure_status, sa), evals
+                        return False, _search_failure(sa.failure_status, sa), evals, tier
                     have_a = True
                     if positive and fa <= 0.0:
                         root = _refine_eyewall_root(x_pos, f_pos, s_pos, a, fa, sa, ctx)
-                        return root.err == 0, root, evals + root.evals
+                        return root.err == 0, root, evals + root.evals, tier
                     if fa > 0.0:
                         positive = True
                         x_pos, f_pos, s_pos = a, fa, sa
@@ -516,7 +538,7 @@ def lowest_equilibrium(
                     evals += 1
                     fe, se = _eval_ctx_residual(e, ctx)
                     if not se.ok:
-                        return False, _search_failure(se.failure_status, se), evals
+                        return False, _search_failure(se.failure_status, se), evals, tier
                     have_e = True
                 a_side = sa.p_outflow > p_split
                 if (se.p_outflow > p_split) != a_side:
@@ -525,7 +547,7 @@ def lowest_equilibrium(
                     )
                     evals += ev
                     if not ok:
-                        return False, _search_failure(s_edge.failure_status, s_edge), evals
+                        return False, _search_failure(s_edge.failure_status, s_edge), evals, tier
                     w_switch = w
                     e, fe, se = edge, f_edge, s_edge
                     w = e - a
@@ -547,11 +569,11 @@ def lowest_equilibrium(
                         evals += 1
                         fa, sa = _eval_ctx_residual(a, ctx)
                         if not sa.ok:
-                            return False, _search_failure(sa.failure_status, sa), evals
+                            return False, _search_failure(sa.failure_status, sa), evals, tier
                         have_a = True
                         if positive and fa <= 0.0:
                             root = _refine_eyewall_root(x_pos, f_pos, s_pos, a, fa, sa, ctx)
-                            return root.err == 0, root, evals + root.evals
+                            return root.err == 0, root, evals + root.evals, tier
                         if fa > 0.0:
                             positive = True
                             x_pos, f_pos, s_pos = a, fa, sa
@@ -568,20 +590,22 @@ def lowest_equilibrium(
                     continue
                 w_slope = _SWEEP_SHRINK * w
         if monotone or tiny:  # the sign of F(e) settles the cell
+            if not monotone:
+                tier = TIER_EXCEPTIONAL
             if not have_e:
                 evals += 1
                 fe, se = _eval_ctx_residual(e, ctx)
                 if not se.ok:
-                    return False, _search_failure(se.failure_status, se), evals
+                    return False, _search_failure(se.failure_status, se), evals, tier
             if not (monotone or have_a):
                 evals += 1
                 fa, sa = _eval_ctx_residual(a, ctx)
                 if not sa.ok:
-                    return False, _search_failure(sa.failure_status, sa), evals
+                    return False, _search_failure(sa.failure_status, sa), evals, tier
                 have_a = True
                 if positive and fa <= 0.0:
                     root = _refine_eyewall_root(x_pos, f_pos, s_pos, a, fa, sa, ctx)
-                    return root.err == 0, root, evals + root.evals
+                    return root.err == 0, root, evals + root.evals, tier
                 if fa > 0.0:
                     positive = True
                     x_pos, f_pos, s_pos = a, fa, sa
@@ -594,19 +618,19 @@ def lowest_equilibrium(
                 w_slope = 2.0 * w
                 continue
             if decreasing and has_hint and a <= hint.p_rmw <= e:
-                return True, hint, evals
+                return True, hint, evals, tier
             if not have_a:
                 evals += 1
                 fa, sa = _eval_ctx_residual(a, ctx)
                 if not sa.ok:
-                    return False, _search_failure(sa.failure_status, sa), evals
+                    return False, _search_failure(sa.failure_status, sa), evals, tier
                 if fa <= 0.0:
                     a, fa, sa = x_pos, f_pos, s_pos
             root = _refine_eyewall_root(a, fa, sa, e, fe, se, ctx)
-            return root.err == 0, root, evals + root.evals
+            return root.err == 0, root, evals + root.evals, tier
         # In the positive stretch F > 0 on [a, g): the next cell is as wide as that gain.
         h = _SWEEP_SHRINK * w
         if positive and g_min > a:
             h = max(h, g_min - a)
             a, have_a = g_min, False
-    return False, _search_failure(STATUS_SOLVER_NONCONVERGENCE, hint.state_best), evals
+    return False, _search_failure(STATUS_SOLVER_NONCONVERGENCE, hint.state_best), evals, tier

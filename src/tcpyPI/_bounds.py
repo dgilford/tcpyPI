@@ -779,6 +779,14 @@ def _g_value(cat: float, tv_surface: float, ctx: ColumnContext) -> float:
 
 
 @njit
+def needs_full_cape_bounds(ctx: ColumnContext) -> bool:
+    """A negative weight on boundary CAPE makes two upper bounds insufficient."""
+    env = ctx.env
+    t_coldest = min(env.t_min, env.T[0]) if ctx.opts.dissipative_heating else ctx.sst
+    return 0.5 * ctx.opts.ck_cd * (ctx.sst / t_coldest) > 1.0
+
+
+@njit
 def fast_g_lower_bound(a: float, b: float, ctx: ColumnContext) -> tuple[float, bool]:
     """Single-ascent lower bound ``g_min <= G(p)`` on ``[a, b]`` (Section 3.3).
 
@@ -787,8 +795,7 @@ def fast_g_lower_bound(a: float, b: float, ctx: ColumnContext) -> tuple[float, b
     """
     env = ctx.env
     opts = ctx.opts
-    t_coldest = min(env.t_min, env.T[0]) if opts.dissipative_heating else ctx.sst
-    if 0.5 * opts.ck_cd * (ctx.sst / t_coldest) > 1.0:
+    if needs_full_cape_bounds(ctx):
         g_min, _, ok_full = exact_g_interval_bounds(a, b, ctx)
         return g_min, ok_full
 
