@@ -15,11 +15,13 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 
-from ._potential_intensity import PotentialIntensityOptions, _potential_intensity_impl
+from ._inputs import PIInputs
+from ._potential_intensity import PotentialIntensityOptions, _solve_pi
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .status import cf_status_attrs
 from .units import (
     UnitKind,
+    as_float_array,
     cf_unit_is_humidity_ratio,
     cf_unit_is_pressure,
     is_pint_quantity,
@@ -1146,14 +1148,15 @@ def potential_intensity(
     out_dtypes = [field.dtype for field in fields.values()]
 
     def _ufunc_wrapper(*arrays: np.ndarray) -> tuple[np.ndarray, ...]:
-        # ``arrays`` arrive in the order of ``si``, whose keys are the engine's keyword names.
-        res = _potential_intensity_impl(
-            **dict(zip(si, arrays, strict=True)),
-            options=options,
-            thermo=thermo,
+        sst_block, msl_block, p_block, t_block, humidity_block = map(as_float_array, arrays)
+        block = PIInputs(sst_block, msl_block, p_block, t_block, humidity_block, hum_kind)
+        res = _solve_pi(
+            block,
+            options,
+            thermo,
             diagnostics=diagnostics,
             parallel=parallel,
-            _units_verified=all_units_verified,
+            units_verified=all_units_verified,
         )
         arrays_out = _pack_outputs(res, _RESULT_FIELDS)
         if diagnostics and res.diagnostics is not None:
@@ -1162,7 +1165,11 @@ def potential_intensity(
 
     outputs = xr.apply_ufunc(
         _ufunc_wrapper,
-        *si.values(),
+        si["sst"],
+        si["msl"],
+        si["p"],
+        si["t"],
+        si[hum_kind],
         input_core_dims=[[], [], [vdim], [vdim], [vdim]],
         output_core_dims=[[] for _ in out_dtypes],
         output_dtypes=out_dtypes,

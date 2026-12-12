@@ -16,7 +16,7 @@ from ._batch import (
     solve_pi_batch_serial,
 )
 from ._column import KernelOptions
-from ._inputs import as_mixing_ratio, pi_arrays
+from ._inputs import PIInputs, as_mixing_ratio, pi_arrays
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .diagnostics import _disequilibrium_si, _efficiency_si, _log_decomposition_si
 from .status import VALID_STATUS_MAX, PotentialIntensityStatus, summarize_status_counts
@@ -210,13 +210,6 @@ class PotentialIntensityResult:
         return summarize_status_counts(self.status)
 
 
-def _format_scalar_or_array(arr: np.ndarray, is_scalar: bool, registry: Any, unit: str) -> Any:
-    val: Any = float(arr.item()) if is_scalar else arr
-    if registry is not None:
-        return registry.Quantity(val, unit)
-    return val
-
-
 _DEFAULT_OPTIONS = PotentialIntensityOptions()
 
 
@@ -269,40 +262,59 @@ def potential_intensity(
         Structured potential intensity outputs and per-column
         :class:`PotentialIntensityStatus` codes.
     """
-    return _potential_intensity_impl(
-        sst=sst,
-        msl=msl,
-        p=p,
-        t=t,
-        mixing_ratio=mixing_ratio,
-        specific_humidity=specific_humidity,
-        options=options,
-        thermo=thermo,
+    fields, registry = pi_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
+    return _solve_pi(
+        fields,
+        options,
+        thermo,
         diagnostics=diagnostics,
         parallel=parallel,
-        _units_verified=False,
+        units_verified=registry is not None,
+        registry=registry,
     )
 
 
-def _potential_intensity_impl(
+def _solve_pi(
+    fields: PIInputs,
+    options: PotentialIntensityOptions,
+    thermo: ThermoConstants,
     *,
-    sst: Any,
-    msl: Any,
-    p: Any,
-    t: Any,
-    mixing_ratio: Any = None,
-    specific_humidity: Any = None,
-    options: PotentialIntensityOptions = _DEFAULT_OPTIONS,
-    thermo: ThermoConstants = EMANUEL_THERMO,
-    diagnostics: bool = False,
-    parallel: bool | Literal["auto"] = "auto",
-    _units_verified: bool = False,
+    diagnostics: bool,
+    parallel: bool | Literal["auto"],
+    units_verified: bool,
+    registry: Any = None,
 ) -> PotentialIntensityResult:
-    fields, registry = pi_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
+    """Solve one batch of SI arrays, from a NumPy call or one xarray block."""
     if parallel not in (True, False, "auto"):
         raise ValueError(f"parallel must be True, False, or 'auto', got {parallel!r}.")
-    sst_arr, msl_arr, p_arr, t_arr, hum_arr, hum_name = fields
+    shape = _horizontal_shape(fields)
+    if not units_verified:
+        validate_si_plausibility(
+            temperatures=[("sst", fields.sst), ("t", fields.t)],
+            pressures=[("msl", fields.msl), ("p", fields.p)],
+            humidities=[(fields.humidity_kind, fields.humidity)],
+            caller="potential_intensity()",
+        )
 
+    kernel_options = options._to_kernel_options()
+    inputs = _batch_inputs(fields, shape, kernel_options.p_top)
+    n_cols = math.prod(shape)
+    out = _allocate_outputs(n_cols, diagnostics)
+    if n_cols:
+        # Keep Dask workers serial by default to avoid nested parallelism.
+        run_parallel = parallel is True or (
+            parallel == "auto"
+            and n_cols >= 64
+            and threading.current_thread() is threading.main_thread()
+        )
+        solve = solve_pi_batch_parallel if run_parallel else solve_pi_batch_serial
+        solve(inputs, kernel_options, thermo, bool(diagnostics), out)
+    return _result(out, shape, registry, inputs.sst, options, diagnostics)
+
+
+def _horizontal_shape(fields: PIInputs) -> tuple[int, ...]:
+    """The last axis counts levels. Only the horizontal axes may broadcast."""
+    sst_arr, msl_arr, p_arr, t_arr, hum_arr, hum_name = fields
     if t_arr.ndim < 1 or hum_arr.ndim < 1 or p_arr.ndim < 1:
         raise ValueError("'p', 't', and humidity inputs must have at least 1 vertical dimension.")
 
@@ -313,70 +325,60 @@ def _potential_intensity_impl(
             f"t={t_arr.shape}, {hum_name}={hum_arr.shape}."
         )
 
-    horiz_candidates = [sst_arr.shape, msl_arr.shape, t_arr.shape[:-1], hum_arr.shape[:-1]]
-    if p_arr.ndim > 1:
-        horiz_candidates.append(p_arr.shape[:-1])
     try:
-        horiz_shape = np.broadcast_shapes(*horiz_candidates)
+        return np.broadcast_shapes(
+            sst_arr.shape, msl_arr.shape, p_arr.shape[:-1], t_arr.shape[:-1], hum_arr.shape[:-1]
+        )
     except ValueError as exc:
         raise ValueError(
             f"Incompatible horizontal shapes across inputs: sst={sst_arr.shape}, "
             f"msl={msl_arr.shape}, p={p_arr.shape}, t={t_arr.shape}, {hum_name}={hum_arr.shape}."
         ) from exc
 
-    if registry is None and not _units_verified:
-        validate_si_plausibility(
-            temperatures=[("sst", sst_arr), ("t", t_arr)],
-            pressures=[("msl", msl_arr), ("p", p_arr)],
-            humidities=[(hum_name, hum_arr)],
-            caller="potential_intensity()",
-        )
 
-    r_arr = as_mixing_ratio(hum_arr, hum_name)
+def _batch_inputs(fields: PIInputs, shape: tuple[int, ...], p_top: float) -> BatchInputs:
+    """Broadcast views before trimming the levels and materializing contiguous columns."""
+    n_cols = math.prod(shape)
+    profile_shape = (*shape, fields.t.shape[-1])
+    t = np.broadcast_to(fields.t, profile_shape)
+    r = np.broadcast_to(as_mixing_ratio(fields.humidity, fields.humidity_kind), profile_shape)
+    p = fields.p
 
-    is_scalar = horiz_shape == ()
-    n_cols = int(math.prod(horiz_shape)) if horiz_shape else 1
-    full_prof_shape = (*horiz_shape, nlev)
-
-    sst_b = np.broadcast_to(sst_arr, horiz_shape)
-    msl_b = np.broadcast_to(msl_arr, horiz_shape)
-    t_b = np.broadcast_to(t_arr, full_prof_shape)
-    r_b = np.broadcast_to(r_arr, full_prof_shape)
-
-    kopts = options._to_kernel_options()
-    shared_log_p = np.empty(0, dtype=np.float64)
-    p_2d: np.ndarray | None = None
-    if p_arr.ndim == 1 and p_arr.size >= 2 and bool(np.all(np.isfinite(p_arr) & (p_arr > 0.0))):
-        diffs = np.diff(p_arr)
+    # A shared pressure grid can be oriented, truncated and logged once for every column.
+    # Per-column or missing pressures go to prepare_sounding for individual status codes.
+    shared_log_p = np.empty(0)
+    if p.ndim == 1 and p.size >= 2 and np.all(np.isfinite(p) & (p > 0.0)):
+        diffs = np.diff(p)
         if np.all(diffs > 0.0):
-            p_arr = p_arr[::-1]
-            t_b = t_b[..., ::-1]
-            r_b = r_b[..., ::-1]
+            p, t, r = p[::-1], t[..., ::-1], r[..., ::-1]
         elif not np.all(diffs < 0.0):
             raise ValueError(
                 "1D pressure coordinate 'p' must be strictly monotonic (all decreasing or "
                 "all increasing)."
             )
-        n_top = int(np.sum(p_arr >= kopts.p_top))
+        n_top = int(np.sum(p >= p_top))
         if n_top >= 2:
-            # One pressure grid shared by every column: precompute its logarithm once.
-            p_2d = np.ascontiguousarray(p_arr[np.newaxis, :n_top], dtype=np.float64)
-            shared_log_p = np.log(p_2d[0])
-            t_b = t_b[..., :n_top]
-            r_b = r_b[..., :n_top]
-    if p_2d is None:
-        p_b = np.broadcast_to(p_arr, full_prof_shape)
-        p_2d = np.ascontiguousarray(p_b.reshape(n_cols, nlev), dtype=np.float64)
+            p = np.ascontiguousarray(p[:n_top])
+            t, r = t[..., :n_top], r[..., :n_top]
+            shared_log_p = np.log(p)
 
-    def flat(arr: np.ndarray, *tail: int) -> np.ndarray:
-        return np.ascontiguousarray(arr.reshape(n_cols, *tail), dtype=np.float64)
-
-    nlev_eff = t_b.shape[-1]
-    inputs = BatchInputs(
-        flat(sst_b), flat(msl_b), p_2d, flat(t_b, nlev_eff), flat(r_b, nlev_eff), shared_log_p
+    nlev = t.shape[-1]
+    pressure = (
+        p[None, :] if shared_log_p.size else np.broadcast_to(p, profile_shape).reshape(n_cols, nlev)
     )
+    return BatchInputs(
+        np.ascontiguousarray(np.broadcast_to(fields.sst, shape).reshape(n_cols)),
+        np.ascontiguousarray(np.broadcast_to(fields.msl, shape).reshape(n_cols)),
+        np.ascontiguousarray(pressure),
+        np.ascontiguousarray(t.reshape(n_cols, nlev)),
+        np.ascontiguousarray(r.reshape(n_cols, nlev)),
+        shared_log_p,
+    )
+
+
+def _allocate_outputs(n_cols: int, diagnostics: bool) -> BatchOutputs:
     n_diag = n_cols if diagnostics else 0
-    out = BatchOutputs(
+    return BatchOutputs(
         vmax=np.empty(n_cols),
         pmin=np.empty(n_cols),
         t_outflow=np.empty(n_cols),
@@ -390,25 +392,29 @@ def _potential_intensity_impl(
         evaluations=np.empty(n_diag, dtype=np.int32),
         multiple_equilibria=np.empty(n_diag, dtype=np.bool_),
     )
-    if n_cols > 0:
-        run_parallel = (parallel is True) or (
-            parallel == "auto"
-            and n_cols >= 64
-            and threading.current_thread() is threading.main_thread()
-        )
-        batch_fn = solve_pi_batch_parallel if run_parallel else solve_pi_batch_serial
-        batch_fn(inputs, kopts, thermo, bool(diagnostics), out)
 
-    def fmt(arr: np.ndarray, unit: str) -> Any:
-        return _format_scalar_or_array(arr.reshape(horiz_shape), is_scalar, registry, unit)
 
-    def plain(arr: np.ndarray) -> Any:
-        return arr.item() if is_scalar else arr.reshape(horiz_shape)
+def _result(
+    out: BatchOutputs,
+    horiz_shape: tuple[int, ...],
+    registry: Any,
+    sst: np.ndarray,
+    options: PotentialIntensityOptions,
+    diagnostics: bool,
+) -> PotentialIntensityResult:
+    """Restore the caller's shape, scalar types and optional Pint registry."""
+
+    def fmt(arr: np.ndarray, unit: str | None = None) -> Any:
+        value = arr.reshape(horiz_shape) if horiz_shape else arr.item()
+        if registry is not None and unit is not None:
+            return registry.Quantity(value, unit)
+        return value
 
     diag_obj: PotentialIntensityDiagnostics | None = None
     if diagnostics:
         vmax_nd = out.vmax.reshape(horiz_shape)
         tout_nd = out.t_outflow.reshape(horiz_shape)
+        sst_b = sst.reshape(horiz_shape)
         diss = options.dissipative_heating
         eff_arr = _efficiency_si(sst_b, tout_nd, dissipative_heating=diss)
         diseq_arr = _disequilibrium_si(vmax_nd, eff_arr, options.ck_cd)
@@ -425,8 +431,8 @@ def _potential_intensity_impl(
             ln_diseq=logs.ln_diseq,
             ln_ck_cd=logs.ln_ck_cd,
             residual=fmt(out.residual, "Pa"),
-            evaluations=plain(out.evaluations),
-            multiple_equilibria=plain(out.multiple_equilibria),
+            evaluations=fmt(out.evaluations),
+            multiple_equilibria=fmt(out.multiple_equilibria),
         )
 
     return PotentialIntensityResult(
@@ -434,6 +440,8 @@ def _potential_intensity_impl(
         pmin=fmt(out.pmin, "Pa"),
         t_outflow=fmt(out.t_outflow, "K"),
         p_outflow=fmt(out.p_outflow, "Pa"),
-        status=PotentialIntensityStatus(int(out.status[0])) if is_scalar else plain(out.status),
+        status=PotentialIntensityStatus(int(out.status[0]))
+        if not horiz_shape
+        else out.status.reshape(horiz_shape),
         diagnostics=diag_obj,
     )
