@@ -87,6 +87,19 @@ def efficiency(sst: Any, t_outflow: Any, *, dissipative_heating: bool = True) ->
     return out
 
 
+def _wind_inputs(
+    vmax: Any, sst: Any, t_outflow: Any, ck_cd: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, Any]:
+    """Convert the three wind-diagnostic inputs to SI, preserving masks and registry."""
+    if ck_cd <= 0.0:
+        raise ValueError(f"ck_cd must be positive, got {ck_cd!r}.")
+    magnitudes, registry = unwrap_pint_inputs(
+        [("vmax", vmax, "m / s"), ("sst", sst, "K"), ("t_outflow", t_outflow, "K")]
+    )
+    wind, surface, outflow = map(as_float_array, magnitudes)
+    return wind, surface, outflow, registry
+
+
 def disequilibrium(
     vmax: Any,
     sst: Any,
@@ -99,21 +112,7 @@ def disequilibrium(
 
     Returns ``vmax**2 / (ck_cd * efficiency)`` where ``efficiency > 0``, else ``NaN``.
     """
-    if ck_cd <= 0.0:
-        raise ValueError(f"ck_cd must be positive, got {ck_cd!r}.")
-
-    mags, registry = unwrap_pint_inputs(
-        [
-            ("vmax", vmax, "m / s"),
-            ("sst", sst, "K"),
-            ("t_outflow", t_outflow, "K"),
-        ]
-    )
-    v_raw, sst_raw, t0_raw = mags
-    is_scalar = np.ndim(v_raw) == 0 and np.ndim(sst_raw) == 0 and np.ndim(t0_raw) == 0
-    v_arr = as_float_array(v_raw)
-    sst_arr = as_float_array(sst_raw)
-    t0_arr = as_float_array(t0_raw)
+    v_arr, sst_arr, t0_arr, registry = _wind_inputs(vmax, sst, t_outflow, ck_cd)
     if registry is None:
         validate_si_plausibility(
             temperatures=[("sst", sst_arr), ("t_outflow", t0_arr)],
@@ -123,7 +122,7 @@ def disequilibrium(
     diseq = _disequilibrium_si(
         v_arr, sst_arr, t0_arr, ck_cd=ck_cd, dissipative_heating=dissipative_heating
     )
-    out: Any = float(diseq) if is_scalar else diseq
+    out: Any = float(diseq) if diseq.ndim == 0 else diseq
     if registry is not None:
         return registry.Quantity(out, "J / kg")
     return out
@@ -147,23 +146,8 @@ def log_decomposition(
     - When ``efficiency > 0`` and ``vmax <= 0``: ``ln_eff`` is finite; ``ln_vmax2`` and
       ``ln_diseq`` are ``NaN``.
     """
-    if ck_cd <= 0.0:
-        raise ValueError(f"ck_cd must be positive, got {ck_cd!r}.")
-
-    mags, registry = unwrap_pint_inputs(
-        [
-            ("vmax", vmax, "m / s"),
-            ("sst", sst, "K"),
-            ("t_outflow", t_outflow, "K"),
-        ]
-    )
-    v_raw, sst_raw, t0_raw = mags
-    is_scalar = np.ndim(v_raw) == 0 and np.ndim(sst_raw) == 0 and np.ndim(t0_raw) == 0
-    v_arr, sst_arr, t0_arr = np.broadcast_arrays(
-        as_float_array(v_raw),
-        as_float_array(sst_raw),
-        as_float_array(t0_raw),
-    )
+    wind, surface, outflow, registry = _wind_inputs(vmax, sst, t_outflow, ck_cd)
+    v_arr, sst_arr, t0_arr = np.broadcast_arrays(wind, surface, outflow)
     if registry is None:
         validate_si_plausibility(
             temperatures=[("sst", sst_arr), ("t_outflow", t0_arr)],
@@ -174,7 +158,7 @@ def log_decomposition(
         v_arr, sst_arr, t0_arr, ck_cd=ck_cd, dissipative_heating=dissipative_heating
     )
 
-    if is_scalar:
+    if v_arr.ndim == 0:
         return LogDecomposition(
             ln_vmax2=float(ln_vmax2),
             ln_eff=float(ln_eff),
