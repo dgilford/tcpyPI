@@ -1053,6 +1053,13 @@ def test_evaluation_budget_no_ck_cd_cliff_and_clean_public_signature():
         assert evals <= 30, (name, evals)
 
 
+def test_era5_deeper_candidate_does_not_hide_the_upper_equilibrium():
+    """Off Japan the predictor finds 28.68 m/s first. The default root gives 25.64 m/s."""
+    fx = corpus_sounding("era5_multiroot_japan_oct_2013")
+    # Bracket each crossing independently of the predictor and the sweep order.
+    _check_pair(fx, {}, (MULTI, MULTI), ((99_080.0, 99_100.0), (98_910.0, 98_925.0)))
+
+
 def test_uniqueness_proof_and_sweeps_on_single_root_and_era5_multi_root_profiles():
     """An ordinary profile is proved single-root; a bimodal one is left to the sweeps."""
     # Ordinary deep-tropical profile: F > 0 is shown up to a point below the root, G' < 1 beyond.
