@@ -8,8 +8,6 @@ metadata-stripped SI ``DataArray`` objects (such as outputs of ``xarray`` arithm
 
 from __future__ import annotations
 
-import datetime
-import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
@@ -17,6 +15,16 @@ import numpy as np
 
 from ._inputs import PIInputs
 from ._potential_intensity import PotentialIntensityOptions, _solve_pi
+from ._xarray_grid import (
+    SoundingGrid,
+    attr_text,
+    describes_surface,
+    feature_dimensions,
+    holds_nominal_levels,
+    sounding_grid,
+    standard_name,
+    vertical_dimension,
+)
 from ._xarray_units import (
     has_pressure_units,
     is_quantified,
@@ -98,45 +106,6 @@ _PRESSURE_COORD_NAMES = (
     *"p pres pressure pa pl pmid".split(),
 )
 _PRESSURE_LONG_NAMES = ("pressure_level", "pressure", "isobaric surface")
-# A long_name with one of these phrases declares a pressure that is not that of a level:
-# the surface or sea-level pressure of a column, or the constant of a hybrid formula.
-_SURFACE_PRESSURE_RE = re.compile(
-    r"\b(surface|sea level|station|reference) (air )?pressure\b"
-    r"|\b(air )?pressure (at|of|on) (the )?(mean )?(surface|ground|sea level)\b"
-    r"|\bpressure reduced to\b"
-)
-# A long_name with "air pressure" or "pressure on / at ..." describes a pressure field, also
-# where it goes on to name a model-level system ("pressure on hybrid levels").
-_PRESSURE_FIELD_RE = re.compile(r"\bair pressure\b|\bpressure (on|at|of|in)\b")
-# Words of a long_name: the values are nominal / the variable belongs to a model-level system.
-_NOMINAL_VALUE_WORDS = frozenset("approx approximate nominal ref reference".split())
-_MODEL_LEVEL_WORDS = frozenset("hybrid sigma eta".split())
-# Dimensions that are never the vertical of a sounding, by name, CF axis, standard name and
-# units; and the names and standard names that mark a dimension as the vertical.
-_NON_VERTICAL_DIM_NAMES = frozenset(
-    "time valid_time date step lead_time forecast_time init_time".split()
-    + "member realization ensemble number bnds bounds nbnds nv".split()
-    + "lat lon latitude longitude rlat rlon nlat nlon x y xc yc".split()
-    + "south_north west_east ni nj ncol ncells cell site station".split()
-)
-_NON_VERTICAL_AXES = ("T", "X", "Y")
-_NON_VERTICAL_STD_NAMES = frozenset(
-    "time forecast_reference_time forecast_period realization latitude longitude".split()
-    + "grid_latitude grid_longitude projection_x_coordinate projection_y_coordinate".split()
-)
-_HORIZONTAL_UNITS = frozenset(
-    f"{degree}{sep}{direction}"
-    for degree in ("degree", "degrees")
-    for sep in ("_", "")
-    for direction in ("north", "east", "n", "e")
-)
-_VERTICAL_DIM_NAMES = frozenset(
-    "pressure_level isobaricinhpa isobaric plev lev level lv_isbl0 levels nlev mlev".split()
-    + "p pres pressure bottom_top model_level model_level_number hybrid sigma".split()
-    + "generalvertical generalverticallayer".split()
-    + "height altitude z".split()
-)
-_VERTICAL_STD_NAMES = frozenset("air_pressure altitude height model_level_number".split())
 _GRIB_SCALAR_LEVEL_COORDS = ("surface", "meanSea", "heightAboveGround", "entireAtmosphere")
 _ARCO_PI_VARIABLES = (
     "sea_surface_temperature",
@@ -187,20 +156,6 @@ _DIAGNOSTIC_FIELDS: dict[str, _OutputField] = {
 _PINT_UNITS = {"m s-1": "m / s", "Pa": "Pa", "K": "K", "J kg-1": "J / kg", "1": "dimensionless"}
 
 
-def _attr_text(attrs: dict[str, Any], key: str) -> str:
-    return str(attrs.get(key, "")).strip()
-
-
-def _norm_std_name(attrs: dict[str, Any], key: str = "standard_name") -> str | None:
-    raw = attrs.get(key)
-    if raw is None:
-        return None
-    s = str(raw).strip()
-    if not s or s.lower() == "unknown":
-        return None
-    return s
-
-
 def _norm_units(attrs: dict[str, Any]) -> str:
     """Return ``attrs["units"]`` lower-cased with collapsed whitespace (``""`` if absent)."""
     raw = attrs.get("units")
@@ -215,53 +170,6 @@ def _is_perturbation_var(attrs: dict[str, Any]) -> bool:
     return False
 
 
-def _holds_nominal_levels(da: Any) -> bool:
-    """Return whether ``da`` holds nominal levels instead of the pressure of each column.
-
-    That is so for a CF parametric vertical coordinate (hybrid, sigma, ...), whose pressures
-    vary from column to column and follow from ``formula_terms`` (xarray keeps that attribute
-    in ``encoding`` under ``decode_coords="all"``). It is also so for a pressure whose
-    ``long_name`` says it: FV3 and GFDL FMS history files label their axis ``pfull``
-    "ref full pressure level" in hPa with no CF marker. Such values must not be read as
-    pressures even when they carry pressure units, whether the variable is the dimension
-    coordinate, an auxiliary coordinate (after ``swap_dims``) or a data variable (after
-    ``reset_coords``).
-
-    A variable whose ``long_name`` names a model-level system ("hybrid level at midpoints",
-    "hybrid pressure levels at layer midpoints") is nominal as well, unless that name
-    describes a pressure field ("air pressure on hybrid levels", "pressure at hybrid
-    levels") the way ``standard_name="air_pressure"`` does. Nothing else tells the pressures
-    of a column from the reference axis, and the rule depends neither on where the variable
-    is stored nor on its dimensions, so selecting, squeezing, broadcasting or concatenating
-    columns does not change what is read.
-    """
-    attrs = da.attrs
-    if _attr_text(attrs, "formula_terms") or _attr_text(da.encoding, "formula_terms"):
-        return True
-    std_name = (_norm_std_name(attrs) or "").lower()
-    if std_name.startswith("atmosphere_") and std_name.endswith("_coordinate"):
-        return True
-    if std_name == "air_pressure":
-        return False
-    long_name = " ".join(re.findall(r"[a-z]+", _attr_text(attrs, "long_name").lower()))
-    words = set(long_name.split())
-    if not _NOMINAL_VALUE_WORDS.isdisjoint(words):
-        # "reference" describes many things: only a pressure is a reference pressure.
-        return "pressure" in words or has_pressure_units(da)
-    return not _MODEL_LEVEL_WORDS.isdisjoint(words) and not _PRESSURE_FIELD_RE.search(long_name)
-
-
-def _describes_the_surface(attrs: dict[str, Any]) -> bool:
-    """Surface quantities and reference pressures can accompany every level of a sounding."""
-    std = (_norm_std_name(attrs) or "").lower()
-    if std:
-        return std.startswith("surface_") or (
-            "pressure" in std and std != "air_pressure" and not std.endswith("_coordinate")
-        )
-    words = " ".join(re.findall(r"[a-z0-9]+", _attr_text(attrs, "long_name").lower()))
-    return bool(_SURFACE_PRESSURE_RE.search(words))
-
-
 def _bounds_variable_names(ds: Any) -> set[str]:
     """Names of the cell-bounds variables of ``ds`` (CF ``bounds`` attribute)."""
     names = set()
@@ -270,144 +178,6 @@ def _bounds_variable_names(ds: Any) -> set[str]:
             if holder.get("bounds"):
                 names.add(str(holder["bounds"]))
     return names
-
-
-def _declares_vertical(coord: Any, *, axis_only: bool = False) -> bool:
-    """A level index may be identified by name or units; an auxiliary axis needs Z or positive."""
-    attrs = coord.attrs
-    if _describes_the_surface(attrs):
-        return False
-    if _attr_text(attrs, "axis").upper() == "Z" or _attr_text(attrs, "positive").lower() in (
-        "up",
-        "down",
-    ):
-        return True
-    return not axis_only and (
-        str(coord.name).lower() in _VERTICAL_DIM_NAMES
-        or (_norm_std_name(attrs) or "").lower() in _VERTICAL_STD_NAMES
-        or has_pressure_units(coord)
-        or _holds_nominal_levels(coord)
-    )
-
-
-def _is_time_like(coord: Any) -> bool:
-    """Return whether ``coord`` holds dates or durations, decoded or still encoded.
-
-    Decoded times are ``datetime64`` / ``timedelta64``, or ``cftime`` objects for the
-    calendars NumPy lacks; xarray then moves the CF ``units`` ("days since ...") from
-    ``attrs`` to ``encoding``. Other objects (numbers, names, ``None``) are labels. The
-    values of a lazy (Dask) coordinate are not read: its metadata must say it.
-    """
-    if coord.dtype.kind in "mM":
-        return True
-    if any(
-        " since " in _attr_text(holder, "units").lower() for holder in (coord.attrs, coord.encoding)
-    ):
-        return True
-    if coord.dtype.kind != "O" or getattr(coord, "chunks", None) is not None:
-        return False
-    sample = next((value for value in coord.values.flat if value is not None), None)
-    if isinstance(sample, (datetime.date, datetime.timedelta, np.datetime64, np.timedelta64)):
-        return True
-    return all(hasattr(sample, attr) for attr in ("year", "month", "day"))
-
-
-def _declares_non_vertical(coord: Any) -> bool:
-    """Return whether ``coord`` declares time, a horizontal position or a feature instance.
-
-    The last is the CF ``cf_role`` of the identifier of a station, profile or trajectory.
-    """
-    attrs = coord.attrs
-    return (
-        bool(_attr_text(attrs, "cf_role"))
-        or _attr_text(attrs, "axis").upper() in _NON_VERTICAL_AXES
-        or (_norm_std_name(attrs) or "").lower() in _NON_VERTICAL_STD_NAMES
-        or _attr_text(attrs, "units").lower() in _HORIZONTAL_UNITS
-        or _is_time_like(coord)
-    )
-
-
-def _declares_time(coord: Any) -> bool:
-    attrs = coord.attrs
-    return (
-        _attr_text(attrs, "axis").upper() == "T"
-        or (_norm_std_name(attrs) or "").lower() == "time"
-        or _is_time_like(coord)
-    )
-
-
-class _VerticalAxes(NamedTuple):
-    """Dimensions left by column metadata and the subset explicitly declared as levels."""
-
-    possible: list[Any]
-    declared: list[Any]
-    scalar_level: Any | None
-
-    @property
-    def candidates(self) -> list[Any]:
-        return self.declared or self.possible
-
-    def conflict(self, dim: Any) -> str | None:
-        if dim in self.declared:
-            return None
-        if self.declared:
-            return f"'t' has the vertical dimension {self.declared[0]!r}"
-        if self.scalar_level is not None:
-            return (
-                f"'t' carries the scalar vertical coordinate {self.scalar_level!r}, as one level "
-                f"of a sliced dataset does (drop {self.scalar_level!r} if unrelated to 't')"
-            )
-        return None
-
-
-def _vertical_axes(da: Any, horiz_dims: set[Any]) -> _VerticalAxes:
-    """Classify dimensions from CF metadata, independently of profile length or index dtype."""
-    possible, declared = [], []
-    roles = [(c.dims, _attr_text(c.attrs, "cf_role").lower()) for c in da.coords.values()]
-    one_profile = ((), "profile_id") in roles
-    station_series = any(role == "timeseries_id" for _, role in roles) and not any(
-        role == "profile_id" for _, role in roles
-    )
-    for dim in da.dims:
-        if dim in horiz_dims or str(dim).lower() in _NON_VERTICAL_DIM_NAMES:
-            continue
-        along = [c for c in da.coords.values() if c.dims == (dim,)]
-        index = da.coords[dim] if dim in da.coords else None
-        # A feature identifier indexes distinct instances, even when measured pressure
-        # is their index. A station's samples through time have the same restriction.
-        if any(dims == (dim,) and role for dims, role in roles):
-            continue
-        if station_series and any(_declares_time(c) for c in along):
-            continue
-        if index is not None and _declares_non_vertical(index):
-            continue
-        level = (
-            _declares_vertical(index)
-            if index is not None
-            else str(dim).lower() in _VERTICAL_DIM_NAMES
-        )
-        if (
-            not level
-            and not one_profile
-            and any(
-                _declares_non_vertical(c) or str(c.name).lower() in _NON_VERTICAL_DIM_NAMES
-                for c in along
-            )
-        ):
-            continue
-        possible.append(dim)
-        if level or any(_declares_vertical(c, axis_only=True) for c in along):
-            declared.append(dim)
-
-    scalar_level = next(
-        (
-            name
-            for name, coord in da.coords.items()
-            if coord.ndim == 0 and _declares_vertical(coord)
-        ),
-        None,
-    )
-    return _VerticalAxes(possible, declared, scalar_level)
 
 
 def _drop_grib_scalar_coords(item: Any) -> Any:
@@ -485,17 +255,17 @@ def _matches_field(rule: _FieldRule, name: str, var: Any, horiz_dims: set[Any]) 
     name_low = name.lower()
     if name_low in rule.excluded_names:
         return False
-    std = _norm_std_name(var.attrs)
+    std = standard_name(var.attrs)
     if std is not None:
         matches = std in rule.cf_names or (name_low in rule.names and std in rule.alias_cf_names)
     else:
-        grib_short = _attr_text(var.attrs, "GRIB_shortName").lower()
+        grib_short = attr_text(var.attrs, "GRIB_shortName").lower()
         matches = name_low in rule.names or grib_short in rule.grib_short_names
     if not matches or not rule.profile:
         return matches
     if _is_perturbation_var(var.attrs):
         return False
-    axes = _vertical_axes(var, horiz_dims)
+    axes = sounding_grid(var, horiz_dims, set())
     return any(
         var.sizes[d] >= 2
         and (d in axes.declared or d not in var.coords or var.coords[d].dtype.kind in "iuf")
@@ -503,23 +273,9 @@ def _matches_field(rule: _FieldRule, name: str, var: Any, horiz_dims: set[Any]) 
     )
 
 
-def _classify_humidity(
-    name: str,
-    var: Any,
-    assume_si_units: bool,
-    t_vertical: list[Any],
-    grid_dims: set[Any],
-) -> _HumidityKind | None:
-    """Classify data variable ``var`` as a mass-ratio humidity profile, or ``None``.
-
-    A profile lies along a candidate vertical dimension of ``t`` (``t_vertical``): the
-    near-surface humidity of the same columns (CMIP ``huss``) does not. It also lies on the
-    grid of ``t`` and the surface fields (``grid_dims``): the humidity of other stations,
-    with a dimension of its own, would be paired with every column of ``t``.
-    """
-    if not set(var.dims) <= grid_dims or not any(d in var.dims for d in t_vertical):
-        return None
-    std = _norm_std_name(var.attrs) or _norm_std_name(var.attrs, "GRIB_cfName")
+def _classify_humidity(name: str, var: Any, assume_si_units: bool) -> _HumidityKind | None:
+    """Identify the water-vapor quantity for a field already on the sounding grid."""
+    std = standard_name(var.attrs) or standard_name(var.attrs, "GRIB_cfName")
     units = format(var.variable._data.units, "D") if is_quantified(var) else unit_attr(var)
     # A declared quantity takes precedence over both the variable name and short name.
     for kind in ("mixing_ratio", "specific_humidity"):
@@ -531,7 +287,7 @@ def _classify_humidity(
     # A bare GRIB shortName ('q') is trusted only with explicit, unambiguous kg/kg units.
     if (
         std is None
-        and _attr_text(var.attrs, "GRIB_shortName").lower()
+        and attr_text(var.attrs, "GRIB_shortName").lower()
         in _FIELD_RULES["specific_humidity"].grib_short_names
         and cf_unit_is_humidity_ratio(units, unscaled_only=True)
     ):
@@ -540,13 +296,14 @@ def _classify_humidity(
 
 
 def _detect_humidity(
-    ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool, axes: _VerticalAxes
+    ds: Any, grid: SoundingGrid, assume_si_units: bool
 ) -> tuple[str, _HumidityKind]:
-    """Return ``(name, kind)`` of the single humidity profile variable in ``ds``."""
+    """Return the single humidity profile on this grid."""
     found: list[tuple[str, _HumidityKind]] = []
-    grid_dims = set(t_da.dims) | horiz_dims
     for name, var in ds.data_vars.items():
-        kind = _classify_humidity(str(name), var, assume_si_units, axes.candidates, grid_dims)
+        if not grid.accepts(var):
+            continue
+        kind = _classify_humidity(str(name), var, assume_si_units)
         if kind is not None:
             found.append((str(name), kind))
     if len(found) == 1:
@@ -563,9 +320,7 @@ def _detect_humidity(
     raise ValueError(f"Could not uniquely auto-detect humidity variable in Dataset. {q_hint}")
 
 
-def _pressure_candidates(
-    ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool, axes: _VerticalAxes
-) -> list[str]:
+def _pressure_candidates(ds: Any, axes: SoundingGrid, assume_si_units: bool) -> list[str]:
     """Rank the level coordinate, CF pressure fields and name aliases on the sounding grid.
 
     A CF pressure index identifies an isobaric grid. Otherwise declared air-pressure fields
@@ -576,7 +331,6 @@ def _pressure_candidates(
     if not vertical:
         return []
     axis = vertical[0] if len(vertical) == 1 else None
-    grid_dims = set(t_da.dims) | horiz_dims
     bounds = _bounds_variable_names(ds)
     fields: list[str] = []
     aliases: list[str] = []
@@ -585,17 +339,17 @@ def _pressure_candidates(
     for key, var in ds.variables.items():
         name = str(key)
         is_index = key == axis
-        std = (_norm_std_name(var.attrs) or "").lower()
+        std = (standard_name(var.attrs) or "").lower()
         is_field = std == "air_pressure"
         is_alias = name.lower() in _PRESSURE_COORD_NAMES
         if not (is_index or is_field or is_alias) or key in bounds:
             continue
-        if not set(var.dims) <= grid_dims or not any(d in var.dims for d in vertical):
+        if not axes.accepts(var):
             continue
         da = ds[key]
-        if (std and not is_field) or _describes_the_surface(var.attrs):
+        if (std and not is_field) or describes_surface(var.attrs):
             continue
-        if _is_perturbation_var(var.attrs) or _holds_nominal_levels(da):
+        if _is_perturbation_var(var.attrs) or holds_nominal_levels(da):
             continue
         if var.ndim == 1 and axes.conflict(var.dims[0]) is not None:
             continue
@@ -608,7 +362,7 @@ def _pressure_candidates(
                 fields.append(name)
                 continue
 
-        known_name = is_alias or _attr_text(var.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
+        known_name = is_alias or attr_text(var.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
         if not has_pressure_units(da):
             if not assume_si_units or unit_attr(da) is not None or is_quantified(da):
                 continue
@@ -656,37 +410,9 @@ def identify_dataset_variables(
     return fields
 
 
-def _feature_dims(variables: Any, sizes: Any, feature_type: str = "") -> set[Any]:
-    """Dimensions explicitly indexing features, station times or samples of multiple instances."""
-    columns: set[Any] = set()
-    for name, var in variables.items():
-        if _attr_text(var.attrs, "cf_role") or (
-            var.ndim == 1 and _norm_std_name(var.attrs) == "realization"
-        ):
-            columns.update(var.dims)
-        if feature_type.lower() == "timeseries" and (
-            str(name).lower() == "time"
-            or _attr_text(var.attrs, "axis").upper() == "T"
-            or _norm_std_name(var.attrs) == "time"
-            or var.dtype.kind == "M"
-        ):
-            columns.update(var.dims)
-        if var.ndim != 1:
-            continue
-        # CF contiguous ragged counts map each instance to samples; indexed ragged
-        # arrays carry the instance number of each sample. Neither requires reading data.
-        sample = var.attrs.get("sample_dimension")
-        if sample in sizes and var.size > 1:
-            columns.add(sample)
-        instance = var.attrs.get("instance_dimension")
-        if instance and (instance not in sizes or sizes[instance] > 1):
-            columns.update(var.dims)
-    return columns
-
-
 def _resolve_dataset(
     ds: Any, specs: dict[str, Any], mixing_ratio: Any, specific_humidity: Any, assume_si_units: bool
-) -> tuple[dict[str, Any], _VerticalAxes]:
+) -> tuple[dict[str, Any], SoundingGrid]:
     xr = require_xarray()
     if not isinstance(ds, xr.Dataset):
         raise TypeError(f"'data' must be an xarray.Dataset or None, got {type(ds).__name__}.")
@@ -695,10 +421,10 @@ def _resolve_dataset(
 
     # NetCDF feature identifiers may be decoded as data variables. Scope them by their
     # dimensions in the same way as identifiers already attached as coordinates.
-    ids = [name for name, var in ds.data_vars.items() if _attr_text(var.attrs, "cf_role")]
+    ids = [name for name, var in ds.data_vars.items() if attr_text(var.attrs, "cf_role")]
     if ids:
         ds = ds.set_coords(ids)
-    column_dims = _feature_dims(ds.variables, ds.sizes, _attr_text(ds.attrs, "featureType"))
+    column_dims = feature_dimensions(ds.variables, ds.sizes, attr_text(ds.attrs, "featureType"))
 
     def _resolve_explicit(spec: Any, arg_name: str) -> Any:
         if isinstance(spec, str):
@@ -740,7 +466,7 @@ def _resolve_dataset(
         hint += " Separate observations belonging to different features before solving a sounding."
     t_da = _resolve_field(specs["t"], "t", excluded, hint)
 
-    axes = _vertical_axes(t_da, excluded)
+    axes = sounding_grid(t_da, horiz_dims, column_dims)
     humidity_kind: _HumidityKind
     if mixing_ratio is not None:
         hum_da = _resolve_explicit(mixing_ratio, "mixing_ratio")
@@ -749,18 +475,18 @@ def _resolve_dataset(
         hum_da = _resolve_explicit(specific_humidity, "specific_humidity")
         humidity_kind = "specific_humidity"
     else:
-        hum_name, humidity_kind = _detect_humidity(ds, t_da, horiz_dims, assume_si_units, axes)
+        hum_name, humidity_kind = _detect_humidity(ds, axes, assume_si_units)
         hum_da = ds[hum_name]
 
     if specs["p"] is not None:
         p_da = _resolve_explicit(specs["p"], "p")
     else:
         extra_dims = axes.candidates
-        p_cands = _pressure_candidates(ds, t_da, horiz_dims, assume_si_units, axes)
+        p_cands = _pressure_candidates(ds, axes, assume_si_units)
         p_hint = "Pass p='<coord_or_var>' explicitly."
         if not extra_dims:
             p_hint = f"The dimensions {t_da.dims!r} of 't' cannot be the vertical dimension."
-        elif any(d in ds.coords and _holds_nominal_levels(ds[d]) for d in extra_dims):
+        elif any(d in ds.coords and holds_nominal_levels(ds[d]) for d in extra_dims):
             p_hint = (
                 "The vertical coordinate holds nominal levels (a hybrid, sigma or reference "
                 "pressure coordinate); pass the air pressure of each column as p='<var>'."
@@ -775,57 +501,6 @@ def _resolve_dataset(
         "humidity": hum_da,
         "humidity_kind": humidity_kind,
     }, axes
-
-
-def _identify_vertical_dim(
-    sst_da: Any, msl_da: Any, p_da: Any, t_da: Any, hum_da: Any, axes: _VerticalAxes
-) -> str:
-    """Return the dimension the soundings run along, or raise when the inputs leave it open.
-
-    It is a dimension shared by ``t``, the humidity and ``p`` that the surface fields lack
-    and that is not declared as time, horizontal or a list of stations, profiles or records
-    (by its own coordinate or, failing that, by its auxiliary ones). A 1-D ``p`` names it.
-    Otherwise a dimension declared vertical takes precedence, whatever its length or labels:
-    one level is not a sounding, and the kernel then says so for each column. More than one
-    undeclared dimension is an error, and so is an undeclared choice when the coordinates of
-    ``t`` declare another vertical, because solving along the wrong dimension returns finite
-    winds across columns.
-    """
-    shared = [d for d in axes.possible if d in hum_da.dims and d in p_da.dims]
-    all_dims = (
-        f"sst={sst_da.dims}, msl={msl_da.dims}, p={p_da.dims}, t={t_da.dims}, "
-        f"humidity={hum_da.dims}"
-    )
-    declare = "Declare the vertical dimension with attrs['axis'] = 'Z' on its coordinate."
-    if p_da.ndim == 1:
-        vdim = p_da.dims[0]
-        if vdim not in t_da.dims or vdim not in hum_da.dims:
-            raise ValueError(
-                f"Vertical pressure dimension {vdim!r} must appear on both 't' ({t_da.dims}) "
-                f"and humidity ({hum_da.dims})."
-            )
-        if vdim not in shared:
-            raise ValueError(
-                f"The dimension {vdim!r} of the 1-D pressure cannot be the vertical dimension: "
-                f"it belongs to the surface fields or its coordinates declare time, a "
-                f"horizontal position or a station, profile or record ({all_dims}). Pass the "
-                f"pressure of the levels as p=..., or, if {vdim!r} is the vertical, make that "
-                f"pressure its index with swap_dims()."
-            )
-        shared = [vdim]
-    elif len(shared) > 1:
-        shared = [d for d in shared if d in axes.declared]
-    if len(shared) != 1:
-        raise ValueError(
-            f"Could not uniquely determine vertical dimension from dims: {all_dims}. {declare}"
-        )
-    against = axes.conflict(shared[0])
-    if against is not None:
-        raise ValueError(
-            f"The dimension {shared[0]!r} is not declared vertical and {against} ({all_dims}). "
-            f"{declare}"
-        )
-    return str(shared[0])
 
 
 def _check_single_vertical_chunk(da: Any, vdim: str, name: str) -> None:
@@ -981,7 +656,7 @@ def potential_intensity(
 
         temp = inputs["t"]
         columns = set(inputs["sst"].dims) | set(inputs["msl"].dims)
-        axes = _vertical_axes(temp, columns | _feature_dims(temp.coords, temp.sizes))
+        axes = sounding_grid(temp, columns, feature_dimensions(temp.coords, temp.sizes))
 
     _validate_shared_coordinates(tuple(inputs.values()))
 
@@ -989,7 +664,7 @@ def potential_intensity(
         inputs["sst"], inputs["msl"], inputs["p"], inputs["t"], inputs[hum_kind], hum_kind
     )
     si, reg, all_units_verified = normalize(raw, assume_si_units=assume_si_units)
-    vdim = _identify_vertical_dim(si.sst, si.msl, si.p, si.t, si.humidity, axes)
+    vdim = vertical_dimension(si, axes)
     for name, da in (("p", si.p), ("t", si.t), (hum_kind, si.humidity)):
         _check_single_vertical_chunk(da, vdim, name)
 
