@@ -63,6 +63,13 @@ def test_checked_in_sample_outputs_are_what_run_sample_writes(name, diagnostics)
         for key in ("units", "long_name"):
             assert tracked[var].attrs.get(key) == fresh[var].attrs.get(key), (var, key)
     np.testing.assert_array_equal(tracked["status"].values, fresh["status"].values)
+    if diagnostics:
+        for field in ("solver_tier", "adversarial"):
+            xr.testing.assert_identical(tracked[field], fresh[field])
+        assert (
+            tracked.solver_tier.attrs["flag_meanings"]
+            == "not_run ordinary refined global exceptional"
+        )
     for var in ("vmax", "pmin", "t_outflow", "p_outflow"):
         np.testing.assert_allclose(
             tracked[var].values, fresh[var].values, rtol=1e-9, atol=0.0, equal_nan=True

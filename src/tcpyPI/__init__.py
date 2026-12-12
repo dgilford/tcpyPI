@@ -26,6 +26,7 @@ from .parcel import ParcelResult, lift_parcel
 from .status import (
     ParcelStatus,
     PotentialIntensityStatus,
+    SolverTier,
     cf_status_attrs,
     summarize_status_counts,
 )
@@ -50,6 +51,7 @@ __all__ = [
     "PotentialIntensityOptions",
     "PotentialIntensityResult",
     "PotentialIntensityStatus",
+    "SolverTier",
     "ThermoConstants",
     "__version__",
     "cf_status_attrs",

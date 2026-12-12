@@ -27,7 +27,13 @@ from fixtures import (
     oracle_potential_intensity,
     solve_all_fixtures,
 )
-from tcpyPI import EMANUEL_THERMO, PHYSICAL_THERMO, PotentialIntensityOptions, potential_intensity
+from tcpyPI import (
+    EMANUEL_THERMO,
+    PHYSICAL_THERMO,
+    PotentialIntensityOptions,
+    SolverTier,
+    potential_intensity,
+)
 from tcpyPI import PotentialIntensityStatus as Status
 from tcpyPI._bounds import (
     _dry_adiabat_is_coldest,
@@ -62,7 +68,7 @@ from tcpyPI._equilibria import (
 )
 from tcpyPI._numba import NUMBA_DISABLED
 from tcpyPI.parcel import lift_parcel_prepared, prepare_sounding
-from tcpyPI.status import PARCEL_NO_BUOYANCY, PARCEL_OK, PARCEL_TOP_TRUNCATED, SolverTier
+from tcpyPI.status import PARCEL_NO_BUOYANCY, PARCEL_OK, PARCEL_TOP_TRUNCATED
 from tcpyPI.thermodynamics import mixing_ratio, saturation_vapor_pressure
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1052,6 +1058,52 @@ def test_evaluation_budget_no_ck_cd_cliff_and_clean_public_signature():
             assert evals <= 12, (name, ck, evals)
         evals = int(_solve(fx, ck_cd=0.9, equilibrium="lower").diagnostics.evaluations)
         assert evals <= 30, (name, evals)
+
+
+def test_search_tier_records_work_even_on_failure():
+    """Escalation is independent of convergence and the number of roots."""
+    for fx, options, tier, status in (
+        (EXAMPLE._replace(sst=np.nan), {}, SolverTier.NOT_RUN, Status.MISSING_SST),
+        (EXAMPLE, {}, SolverTier.ORDINARY, Status.OK),
+        (EXAMPLE, {"ck_cd": 1.5}, SolverTier.REFINED, Status.OK),
+        (corpus_sounding("era5_bimodal_capped_plume_2013"), {}, SolverTier.GLOBAL, Status.OK),
+        (
+            DEEP._replace(sst=342.0),
+            {"ck_cd": 10.34328541},
+            SolverTier.GLOBAL,
+            Status.HYPERCANE_NO_EQUILIBRIUM,
+        ),
+        (
+            _sawtooth_sounding(),
+            {"ck_cd": 10.34328541},
+            SolverTier.EXCEPTIONAL,
+            Status.OK_MULTIPLE_EQUILIBRIA,
+        ),
+    ):
+        result = _solve(fx, **options)
+        assert result.status == status
+        assert result.diagnostics.solver_tier is tier
+        assert result.diagnostics.adversarial is (tier >= SolverTier.GLOBAL)
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_search_tier_is_per_column_and_independent_of_root_choice(parallel):
+    fx = corpus_sounding("era5_multiroot_japan_oct_2013")
+    for choice in ("upper", "lower"):
+        result = potential_intensity(
+            sst=np.array([fx.sst, np.nan]),
+            msl=fx.msl,
+            p=fx.p,
+            t=fx.t,
+            mixing_ratio=fx.r,
+            diagnostics=True,
+            parallel=parallel,
+            options=PotentialIntensityOptions(equilibrium=choice),
+        )
+        diag = result.diagnostics
+        assert diag.solver_tier.dtype == np.int8
+        np.testing.assert_array_equal(diag.solver_tier, [SolverTier.GLOBAL, SolverTier.NOT_RUN])
+        np.testing.assert_array_equal(diag.adversarial, [True, False])
 
 
 def test_era5_deeper_candidate_does_not_hide_the_upper_equilibrium():

@@ -118,6 +118,25 @@ fig = plot_sounding(
 fig.savefig("sounding_diagnostics.png", dpi=150)
 ```
 
+## Equilibrium search diagnostics
+
+With `diagnostics=True`, inspect `res.diagnostics.solver_tier` or the xarray variable
+`solver_tier`. Scalars use `tcpyPI.SolverTier` and arrays store the same codes as `int8`.
+The highest stage reached is recorded even if the search fails.
+
+| Code | Stage | Work required |
+| ---: | :--- | :--- |
+| −1 | `NOT_RUN` | Input screening stopped the calculation before the pressure solve. |
+| 0 | `ORDINARY` | Predict an equilibrium and check uniqueness over the pressure domain. |
+| 1 | `REFINED` | Tighten the pressure bounds or retry the uniqueness check. |
+| 2 | `GLOBAL` | Search the remaining interval for the highest and lowest roots. |
+| 3 | `EXCEPTIONAL` | Use separate bounds across an outflow switch or decide a cell at the pressure resolution limit. |
+
+`res.diagnostics.adversarial` and the xarray variable `adversarial` are true at tier 2
+or higher. A single valid root can require a global search. Use `status` for the physical
+outcome and `multiple_equilibria` for the presence of distinct roots. The tier describes
+the algorithm's work and can change as the solver improves.
+
 ## Status Codes (`PotentialIntensityStatus`)
 
 `res.status` (and `pi_ds["status"]`) is a mutually exclusive `uint8` code grouped by decade:

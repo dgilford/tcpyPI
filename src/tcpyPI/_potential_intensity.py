@@ -25,7 +25,7 @@ from ._inputs import (
 )
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .diagnostics import _disequilibrium_si, _efficiency_si, _log_decomposition_si
-from .status import VALID_STATUS_MAX, PotentialIntensityStatus, summarize_status_counts
+from .status import VALID_STATUS_MAX, PotentialIntensityStatus, SolverTier, summarize_status_counts
 from .units import (
     unwrap_pint_scalar_or_none,
     validate_si_plausibility,
@@ -167,6 +167,13 @@ class PotentialIntensityDiagnostics:
     #: settle the equilibria are not counted; they cost about as much again in the common case.
     evaluations: Any
     multiple_equilibria: Any = False
+    #: Highest search stage reached, including on failure. Arrays have dtype int8.
+    solver_tier: Any = SolverTier.NOT_RUN
+
+    @property
+    def adversarial(self) -> Any:
+        """Whether the solver needed a global search, regardless of the physical outcome."""
+        return self.solver_tier >= SolverTier.GLOBAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,7 +255,8 @@ def potential_intensity(
         :class:`ThermoConstants` preset (default :data:`EMANUEL_THERMO`).
     diagnostics
         When ``True``, populate ``result.diagnostics`` with intermediate CAPE terms,
-        Wing et al. (2015) logarithmic decomposition, solver residual, and evaluation counts.
+        Wing et al. (2015) logarithmic decomposition, solver residual, evaluation count,
+        solver tier and adversarial flag.
     parallel
         ``"auto"`` (default) uses multi-core OpenMP tiling when called on ``>= 64`` columns
         from the main thread and switches to a GIL-released serial batch kernel inside
@@ -383,6 +391,7 @@ def _allocate_outputs(n_cols: int, diagnostics: bool) -> BatchOutputs:
         residual=np.empty(n_diag),
         evaluations=np.empty(n_diag, dtype=np.int32),
         multiple_equilibria=np.empty(n_diag, dtype=np.bool_),
+        solver_tier=np.empty(n_diag, dtype=np.int8),
     )
 
 
@@ -425,6 +434,9 @@ def _result(
             residual=fmt(out.residual, "Pa"),
             evaluations=fmt(out.evaluations),
             multiple_equilibria=fmt(out.multiple_equilibria),
+            solver_tier=fmt(out.solver_tier)
+            if horiz_shape
+            else SolverTier(int(out.solver_tier[0])),
         )
 
     return PotentialIntensityResult(

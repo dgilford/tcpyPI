@@ -28,7 +28,7 @@ from ._xarray_units import (
     unit_attr,
 )
 from .constants import EMANUEL_THERMO, ThermoConstants
-from .status import cf_status_attrs
+from .status import SolverTier, cf_status_attrs
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -216,6 +216,10 @@ def _output_dataset(
         out_ds[name].attrs = cf_status_attrs() if name == "status" else field.cf_attrs()
 
     if ck_cd is not None:
+        out_ds["solver_tier"].attrs.update(
+            flag_values=np.array(list(SolverTier), dtype=np.int8),
+            flag_meanings=" ".join(tier.name.lower() for tier in SolverTier),
+        )
         out_ds["ln_ck_cd"] = xr.DataArray(
             float(np.log(ck_cd)),
             attrs={"long_name": "Natural logarithm of exchange coefficient ratio Ck/Cd"},
@@ -268,6 +272,8 @@ _DIAGNOSTIC_FIELDS: dict[str, _OutputField] = {
     "multiple_equilibria": _OutputField(
         "Whether column supports multiple locally stable eyewall equilibria", dtype=np.bool_
     ),
+    "solver_tier": _OutputField("Highest equilibrium search stage reached", dtype=np.int8),
+    "adversarial": _OutputField("Whether a global equilibrium search was needed", dtype=np.bool_),
 }
 # CF ``units`` attribute -> unit applied when re-quantifying outputs with pint-xarray.
 _PINT_UNITS = {"m s-1": "m / s", "Pa": "Pa", "K": "K", "J kg-1": "J / kg", "1": "dimensionless"}

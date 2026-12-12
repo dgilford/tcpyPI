@@ -331,6 +331,12 @@ def test_dask_computes_quantified_results_and_plain_flags_together():
     assert result.vmax.data._REGISTRY is ureg
     assert result.status.pint.units is None and result.status.dtype == np.uint8
     assert result.evaluations.pint.units is None and result.evaluations.dtype == np.int32
+    assert result.solver_tier.pint.units is None and result.solver_tier.dtype == np.int8
+    assert result.adversarial.pint.units is None and result.adversarial.dtype == np.bool_
+    np.testing.assert_array_equal(result.solver_tier.values, expected.solver_tier.values)
+    np.testing.assert_array_equal(
+        result.adversarial.values, result.solver_tier.values >= tcpyPI.SolverTier.GLOBAL
+    )
     xr.testing.assert_equal(result.pint.dequantify(), expected)
 
 

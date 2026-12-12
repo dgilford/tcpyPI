@@ -73,6 +73,7 @@ class BatchOutputs(NamedTuple):
     residual: np.ndarray
     evaluations: np.ndarray  # int32
     multiple_equilibria: np.ndarray  # bool
+    solver_tier: np.ndarray  # int8
 
 
 @njit
@@ -189,6 +190,7 @@ def _solve_and_store(
         out.residual[i] = sol.residual
         out.evaluations[i] = np.int32(sol.evaluations)
         out.multiple_equilibria[i] = sol.multiple_equilibria
+        out.solver_tier[i] = sol.solver_tier
 
 
 @njit

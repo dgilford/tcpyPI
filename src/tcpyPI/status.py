@@ -20,7 +20,13 @@ class ParcelStatus(IntEnum):
 
 
 class SolverTier(IntEnum):
-    """Highest equilibrium search stage reached by one PI calculation."""
+    """Highest equilibrium search stage reached, independent of the physical status.
+
+    NOT_RUN means the input was rejected before solving. ORDINARY covers prediction and
+    the first uniqueness check. REFINED uses a tighter bound or retries that check.
+    GLOBAL searches for other equilibria. EXCEPTIONAL handles an outflow switch or
+    decides a pressure cell at the solver's resolution limit.
+    """
 
     NOT_RUN = -1
     ORDINARY = 0
