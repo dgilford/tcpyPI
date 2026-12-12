@@ -16,7 +16,13 @@ from ._batch import (
     solve_pi_batch_serial,
 )
 from ._column import KernelOptions
-from ._inputs import PIInputs, as_mixing_ratio, pi_arrays
+from ._inputs import (
+    PIInputs,
+    as_mixing_ratio,
+    pi_arrays,
+    pressure_increases,
+    validate_missing_policy,
+)
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .diagnostics import _disequilibrium_si, _efficiency_si, _log_decomposition_si
 from .status import VALID_STATUS_MAX, PotentialIntensityStatus, summarize_status_counts
@@ -119,15 +125,7 @@ class PotentialIntensityOptions:
             self.p_rmw_min < 0.0 or not math.isfinite(self.p_rmw_min)
         ):
             raise ValueError(f"p_rmw_min must be >= 0 Pa or None, got {self.p_rmw_min!r}.")
-        if self.subsurface_nans not in ("reject", "skip"):
-            raise ValueError(
-                f"subsurface_nans must be 'reject' or 'skip', got {self.subsurface_nans!r}."
-            )
-        if self.missing_upper_humidity not in ("reject", "zero"):
-            raise ValueError(
-                "missing_upper_humidity must be 'reject' or 'zero', "
-                f"got {self.missing_upper_humidity!r}."
-            )
+        validate_missing_policy(self.subsurface_nans, self.missing_upper_humidity)
         if self.equilibrium not in ("upper", "lower"):
             raise ValueError(f"equilibrium must be 'upper' or 'lower', got {self.equilibrium!r}.")
 
@@ -348,14 +346,8 @@ def _batch_inputs(fields: PIInputs, shape: tuple[int, ...], p_top: float) -> Bat
     # Per-column or missing pressures go to prepare_sounding for individual status codes.
     shared_log_p = np.empty(0)
     if p.ndim == 1 and p.size >= 2 and np.all(np.isfinite(p) & (p > 0.0)):
-        diffs = np.diff(p)
-        if np.all(diffs > 0.0):
+        if pressure_increases(p):
             p, t, r = p[::-1], t[..., ::-1], r[..., ::-1]
-        elif not np.all(diffs < 0.0):
-            raise ValueError(
-                "1D pressure coordinate 'p' must be strictly monotonic (all decreasing or "
-                "all increasing)."
-            )
         n_top = int(np.sum(p >= p_top))
         if n_top >= 2:
             p = np.ascontiguousarray(p[:n_top])

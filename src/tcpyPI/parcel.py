@@ -15,7 +15,7 @@ from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
-from ._inputs import as_mixing_ratio, humidity_input
+from ._inputs import as_mixing_ratio, humidity_input, pressure_increases, validate_missing_policy
 from ._numba import njit
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .solvers import solve_saturated_temperature, solve_unsaturated_temperature
@@ -91,6 +91,154 @@ class ParcelResult:
     def ok(self) -> bool:
         """Return ``True`` when the parcel ascent succeeded (including zero buoyancy)."""
         return int(self.status) < 10
+
+
+def lift_parcel(
+    *,
+    t_parcel: Any,
+    p_parcel: Any,
+    p: Any,
+    t: Any,
+    r_parcel: Any = None,
+    q_parcel: Any = None,
+    mixing_ratio: Any = None,
+    specific_humidity: Any = None,
+    pseudo_adiabatic: bool = False,
+    p_top: Any = 5000.0,
+    subsurface_nans: Literal["reject", "skip"] = "reject",
+    missing_upper_humidity: Literal["reject", "zero"] = "reject",
+    thermo: ThermoConstants = EMANUEL_THERMO,
+) -> ParcelResult:
+    """Compute parcel CAPE, outflow temperature, and outflow pressure for one SI sounding.
+
+    Parameters
+    ----------
+    t_parcel
+        Parcel launch temperature in ``K`` (or ``pint.Quantity``).
+    p_parcel
+        Parcel launch pressure in ``Pa`` (or ``pint.Quantity``).
+    p
+        1D environmental pressure profile in ``Pa`` (ascending or descending).
+    t
+        1D environmental temperature profile in ``K``.
+    r_parcel, q_parcel
+        Provide **exactly one** of parcel water-vapor mixing ratio ``r_parcel`` or
+        specific humidity ``q_parcel`` in ``kg/kg``.
+    mixing_ratio, specific_humidity
+        Provide **exactly one** of environmental ``mixing_ratio`` or
+        ``specific_humidity`` in ``kg/kg``.
+    pseudo_adiabatic
+        If ``False`` (default), retain condensate loading (reversible ascent);
+        if ``True``, fallout all condensate immediately (pseudo-adiabatic ascent).
+    p_top
+        Inclusive upper-level pressure cutoff in ``Pa`` (default ``5000.0 Pa`` = ``50 hPa``).
+        :class:`PotentialIntensityOptions` says how low it may be set.
+    subsurface_nans
+        ``"reject"`` (default) or ``"skip"`` leading ``NaN`` levels at high pressure.
+    missing_upper_humidity
+        ``"reject"`` (default) or ``"zero"`` missing humidity values above launch.
+    thermo
+        Thermodynamic constants preset (default :data:`EMANUEL_THERMO`).
+    """
+    if (r_parcel is None) == (q_parcel is None):
+        raise ValueError("Provide exactly one of 'r_parcel' or 'q_parcel'.")
+    env_hum_name, env_hum_raw = humidity_input(mixing_ratio, specific_humidity)
+
+    validate_missing_policy(subsurface_nans, missing_upper_humidity)
+
+    parcel_hum_name, parcel_hum = (
+        ("r_parcel", r_parcel) if r_parcel is not None else ("q_parcel", q_parcel)
+    )
+    mags, registry = unwrap_pint_inputs(
+        [
+            ("t_parcel", t_parcel, "K"),
+            ("p_parcel", p_parcel, "Pa"),
+            ("p", p, "Pa"),
+            ("t", t, "K"),
+            (parcel_hum_name, parcel_hum, "kg/kg"),
+            (env_hum_name, env_hum_raw, "kg/kg"),
+        ]
+    )
+    tp, pp, levels, temperature, launch_humidity, humidity = map(as_float_array, mags)
+    top = unwrap_pint_scalar_or_none(p_top, "Pa", "p_top") or 0.0
+    if levels.ndim != 1 or temperature.ndim != 1 or humidity.ndim != 1:
+        raise ValueError("lift_parcel expects 1D sounding arrays for 'p', 't', and humidity.")
+    if not (levels.shape == temperature.shape == humidity.shape):
+        raise ValueError(
+            f"Sounding array shapes must match; got p={levels.shape}, t={temperature.shape}, "
+            f"{env_hum_name}={humidity.shape}."
+        )
+    if registry is None:
+        validate_si_plausibility(
+            temperatures=[("t_parcel", tp), ("t", temperature)],
+            pressures=[("p_parcel", pp), ("p", levels)],
+            humidities=[(parcel_hum_name, launch_humidity), (env_hum_name, humidity)],
+            caller="lift_parcel()",
+        )
+
+    launch_r = _launch_mixing_ratio(
+        float(tp), float(pp), float(launch_humidity), specific=q_parcel is not None, thermo=thermo
+    )
+    r = as_mixing_ratio(humidity, env_hum_name)
+    if levels.size >= 2 and not np.any(np.isnan(levels)) and pressure_increases(levels):
+        levels, temperature, r = levels[::-1], temperature[::-1], r[::-1]
+
+    env, code = prepare_sounding(
+        np.ascontiguousarray(levels),
+        np.ascontiguousarray(temperature),
+        np.ascontiguousarray(r),
+        top,
+        subsurface_nans == "skip",
+        missing_upper_humidity == "zero",
+        thermo,
+        np.empty(0),
+        False,
+    )
+    if code:
+        status = (
+            ParcelStatus.UNPHYSICAL_INPUT
+            if code == STATUS_UNPHYSICAL_INPUT
+            else ParcelStatus.MISSING_DATA
+        )
+        return _parcel_result(math.nan, math.nan, math.nan, status, registry)
+
+    ascent = lift_parcel_prepared(
+        float(tp), launch_r, float(pp), env, bool(pseudo_adiabatic), thermo
+    )
+    return _parcel_result(
+        ascent.cape, ascent.t_outflow, ascent.p_outflow, ParcelStatus(ascent.status), registry
+    )
+
+
+def _launch_mixing_ratio(
+    temperature: float, pressure: float, humidity: float, *, specific: bool, thermo: ThermoConstants
+) -> float:
+    """Convert the launch humidity to kg/kg, distinguishing missing and unphysical inputs."""
+    if math.isnan(humidity):
+        return math.nan
+    if not 0.0 <= humidity < 1.0:
+        return math.inf
+    r = humidity / (1.0 - humidity) if specific else humidity
+    if r >= 1.0:
+        return math.inf
+    if 100.0 < temperature < 400.0 and 0.0 < pressure < math.inf:
+        ev = vapor_pressure(r, pressure, thermo)
+        if ev < pressure and _has_unphysical_supersaturation(temperature, r, pressure, ev, thermo):
+            return math.inf
+    return r
+
+
+def _parcel_result(
+    cape: float, t_outflow: float, p_outflow: float, status: ParcelStatus, registry: Any
+) -> ParcelResult:
+    if registry is None:
+        return ParcelResult(float(cape), float(t_outflow), float(p_outflow), status)
+    return ParcelResult(
+        registry.Quantity(cape, "J / kg"),
+        registry.Quantity(t_outflow, "K"),
+        registry.Quantity(p_outflow, "Pa"),
+        status,
+    )
 
 
 @njit
@@ -543,184 +691,3 @@ def lift_parcel_prepared(
             next_plume_lfc,
         )
     return Ascent(cape_max, t_outflow, p_outflow, PARCEL_OK, winning_lfc, next_plume_lfc)
-
-
-def lift_parcel(
-    *,
-    t_parcel: Any,
-    p_parcel: Any,
-    p: Any,
-    t: Any,
-    r_parcel: Any = None,
-    q_parcel: Any = None,
-    mixing_ratio: Any = None,
-    specific_humidity: Any = None,
-    pseudo_adiabatic: bool = False,
-    p_top: Any = 5000.0,
-    subsurface_nans: Literal["reject", "skip"] = "reject",
-    missing_upper_humidity: Literal["reject", "zero"] = "reject",
-    thermo: ThermoConstants = EMANUEL_THERMO,
-) -> ParcelResult:
-    """Compute parcel CAPE, outflow temperature, and outflow pressure for one SI sounding.
-
-    Parameters
-    ----------
-    t_parcel
-        Parcel launch temperature in ``K`` (or ``pint.Quantity``).
-    p_parcel
-        Parcel launch pressure in ``Pa`` (or ``pint.Quantity``).
-    p
-        1D environmental pressure profile in ``Pa`` (ascending or descending).
-    t
-        1D environmental temperature profile in ``K``.
-    r_parcel, q_parcel
-        Provide **exactly one** of parcel water-vapor mixing ratio ``r_parcel`` or
-        specific humidity ``q_parcel`` in ``kg/kg``.
-    mixing_ratio, specific_humidity
-        Provide **exactly one** of environmental ``mixing_ratio`` or
-        ``specific_humidity`` in ``kg/kg``.
-    pseudo_adiabatic
-        If ``False`` (default), retain condensate loading (reversible ascent);
-        if ``True``, fallout all condensate immediately (pseudo-adiabatic ascent).
-    p_top
-        Inclusive upper-level pressure cutoff in ``Pa`` (default ``5000.0 Pa`` = ``50 hPa``).
-        :class:`PotentialIntensityOptions` says how low it may be set.
-    subsurface_nans
-        ``"reject"`` (default) or ``"skip"`` leading ``NaN`` levels at high pressure.
-    missing_upper_humidity
-        ``"reject"`` (default) or ``"zero"`` missing humidity values above launch.
-    thermo
-        Thermodynamic constants preset (default :data:`EMANUEL_THERMO`).
-    """
-    if (r_parcel is None) == (q_parcel is None):
-        raise ValueError("Provide exactly one of 'r_parcel' or 'q_parcel'.")
-    env_hum_name, env_hum_raw = humidity_input(mixing_ratio, specific_humidity)
-    if subsurface_nans not in ("reject", "skip"):
-        raise ValueError(f"subsurface_nans must be 'reject' or 'skip', got {subsurface_nans!r}.")
-    if missing_upper_humidity not in ("reject", "zero"):
-        raise ValueError(
-            f"missing_upper_humidity must be 'reject' or 'zero', got {missing_upper_humidity!r}."
-        )
-
-    parcel_hum_raw = r_parcel if r_parcel is not None else q_parcel
-    parcel_hum_name = "r_parcel" if r_parcel is not None else "q_parcel"
-
-    mags, registry = unwrap_pint_inputs(
-        [
-            ("t_parcel", t_parcel, "K"),
-            ("p_parcel", p_parcel, "Pa"),
-            ("p", p, "Pa"),
-            ("t", t, "K"),
-            (parcel_hum_name, parcel_hum_raw, "kg/kg"),
-            (env_hum_name, env_hum_raw, "kg/kg"),
-        ]
-    )
-    tp_val, pp_val, p_raw, t_raw, ph_raw, eh_raw = mags
-    p_top_pa = float(unwrap_pint_scalar_or_none(p_top, "Pa", "p_top") or 0.0)
-
-    p_arr = as_float_array(p_raw)
-    t_arr = as_float_array(t_raw)
-    eh_arr = as_float_array(eh_raw)
-    if p_arr.ndim != 1 or t_arr.ndim != 1 or eh_arr.ndim != 1:
-        raise ValueError("lift_parcel expects 1D sounding arrays for 'p', 't', and humidity.")
-    if not (p_arr.shape == t_arr.shape == eh_arr.shape):
-        raise ValueError(
-            f"Sounding array shapes must match; got p={p_arr.shape}, t={t_arr.shape}, "
-            f"{env_hum_name}={eh_arr.shape}."
-        )
-
-    tp_f = float(as_float_array(tp_val))
-    pp_f = float(as_float_array(pp_val))
-    ph_f = float(as_float_array(ph_raw))
-
-    if registry is None:
-        validate_si_plausibility(
-            temperatures=[("t_parcel", np.asarray(tp_f, dtype=np.float64)), ("t", t_arr)],
-            pressures=[("p_parcel", np.asarray(pp_f, dtype=np.float64)), ("p", p_arr)],
-            humidities=[
-                (parcel_hum_name, np.asarray(ph_f, dtype=np.float64)),
-                (env_hum_name, eh_arr),
-            ],
-            caller="lift_parcel()",
-        )
-
-    if r_parcel is not None:
-        rp_f = ph_f if (math.isnan(ph_f) or (0.0 <= ph_f < 1.0)) else math.inf
-    elif math.isnan(ph_f):
-        rp_f = math.nan
-    elif 0.0 <= ph_f < 1.0:
-        rp_v = ph_f / (1.0 - ph_f)
-        rp_f = rp_v if rp_v < 1.0 else math.inf
-    else:
-        rp_f = math.inf
-
-    if (
-        math.isfinite(tp_f)
-        and math.isfinite(rp_f)
-        and math.isfinite(pp_f)
-        and 100.0 < tp_f < 400.0
-        and pp_f > 0.0
-    ):
-        ev_pub = vapor_pressure(rp_f, pp_f, thermo)
-        if ev_pub < pp_f and _has_unphysical_supersaturation(tp_f, rp_f, pp_f, ev_pub, thermo):
-            rp_f = math.inf
-
-    r_arr = as_mixing_ratio(eh_arr, env_hum_name)
-
-    # Auto-reverse ascending 1D pressure profiles when finite and strictly increasing.
-    if p_arr.size >= 2 and not np.any(np.isnan(p_arr)):
-        diffs = np.diff(p_arr)
-        if np.all(diffs > 0.0):
-            p_arr = p_arr[::-1]
-            t_arr = t_arr[::-1]
-            r_arr = r_arr[::-1]
-        elif not np.all(diffs < 0.0):
-            raise ValueError("1D pressure profile 'p' must be strictly monotonic.")
-
-    p_c = np.ascontiguousarray(p_arr, dtype=np.float64)
-    t_c = np.ascontiguousarray(t_arr, dtype=np.float64)
-    r_c = np.ascontiguousarray(r_arr, dtype=np.float64)
-    empty_log_p = np.empty(0, dtype=np.float64)
-
-    env, prep_code = prepare_sounding(
-        p_c,
-        t_c,
-        r_c,
-        p_top_pa,
-        subsurface_nans == "skip",
-        missing_upper_humidity == "zero",
-        thermo,
-        empty_log_p,
-        False,
-    )
-    if prep_code != 0:
-        cape_status = (
-            ParcelStatus.UNPHYSICAL_INPUT
-            if prep_code == STATUS_UNPHYSICAL_INPUT
-            else ParcelStatus.MISSING_DATA
-        )
-        ascent = Ascent(math.nan, math.nan, math.nan, int(cape_status), math.nan, math.nan)
-    else:
-        ascent = lift_parcel_prepared(
-            tp_f,
-            rp_f,
-            pp_f,
-            env,
-            bool(pseudo_adiabatic),
-            thermo,
-        )
-
-    status_enum = ParcelStatus(ascent.status)
-    if registry is not None:
-        return ParcelResult(
-            cape=registry.Quantity(ascent.cape, "J / kg"),
-            t_outflow=registry.Quantity(ascent.t_outflow, "K"),
-            p_outflow=registry.Quantity(ascent.p_outflow, "Pa"),
-            status=status_enum,
-        )
-    return ParcelResult(
-        cape=float(ascent.cape),
-        t_outflow=float(ascent.t_outflow),
-        p_outflow=float(ascent.p_outflow),
-        status=status_enum,
-    )

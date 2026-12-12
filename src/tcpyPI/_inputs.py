@@ -76,3 +76,25 @@ def pi_arrays(
         ]
     )
     return PIInputs.from_si(magnitudes, kind), registry
+
+
+def validate_missing_policy(subsurface_nans: str, missing_upper_humidity: str) -> None:
+    """PI and standalone parcel ascent interpret missing levels the same way."""
+    if subsurface_nans not in ("reject", "skip"):
+        raise ValueError(f"subsurface_nans must be 'reject' or 'skip', got {subsurface_nans!r}.")
+    if missing_upper_humidity not in ("reject", "zero"):
+        raise ValueError(
+            f"missing_upper_humidity must be 'reject' or 'zero', got {missing_upper_humidity!r}."
+        )
+
+
+def pressure_increases(p: np.ndarray) -> bool:
+    """Validate a single non-missing pressure axis and report whether it starts aloft."""
+    diffs = np.diff(p)
+    if np.all(diffs > 0.0):
+        return True
+    if np.all(diffs < 0.0):
+        return False
+    raise ValueError(
+        "1D pressure coordinate 'p' must be strictly monotonic (all decreasing or all increasing)."
+    )
