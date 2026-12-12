@@ -198,6 +198,27 @@ from tcpyPI.legacy import (
   - Hypercane non-equilibrium (`PotentialIntensityStatus.HYPERCANE_NO_EQUILIBRIUM`) is detected mathematically after searching down to the vapor/sounding floor rather than bailing out at a hardcoded `400 hPa` floor (`PotentialIntensityOptions(p_rmw_min=40_000.0)` restores the `400 hPa` floor). When deeper-regime probing detects multiple locally stable equilibria (`PotentialIntensityStatus.OK_MULTIPLE_EQUILIBRIA`, or `diagnostics.multiple_equilibria` when `diagnostics=True`), `equilibrium="upper"` (default) reports the highest-pressure equilibrium and `equilibrium="lower"` reports the deepest stable equilibrium found.
   - Upper-level `NaN` humidity is rejected by default (`PotentialIntensityStatus.MISSING_HUMIDITY`); pass `PotentialIntensityOptions(missing_upper_humidity="zero")` for radiosondes whose hygrometers cut out aloft. Negative humidity (`r < 0` or `q < 0`, such as spectral-ringing ERA5 cells) returns `PotentialIntensityStatus.UNPHYSICAL_INPUT` (`24`); clip spectral fields with `q.clip(min=0.0)` when zeroing trace negative artefacts is desired. In `tcpyPI.legacy.pi()`, missing launch-level humidity (`R[first_valid]` is `NaN`) returns `IFL = 3` (`NaN`); `NaN` temperatures strictly above `ptop` (`P < ptop`) are discarded before missing checks; `miss_handle=0` with leading subsurface `NaN`s launches the ambient parcel from `first_valid` (`IFL = 1`, finite `PMIN`); negative `R < 0` returns `IFL = 0` (`NaN`); and near-saturated boundary parcels (`e_v > e_s(T)`) equilibrate isentropically at launch (`<= 0.004 m/s` difference on 4 sample columns).
 
+## Following one calculation
+
+Start with `potential_intensity` in [the NumPy driver](src/tcpyPI/_potential_intensity.py).
+It takes two surface fields (SST and mean sea-level pressure) and three profiles
+(pressure, temperature and humidity). [The input helpers](src/tcpyPI/_inputs.py)
+preserve the distinction between specific humidity and mixing ratio through validation.
+The batch driver, `_solve_pi`, converts specific humidity to mixing ratio, broadcasts
+the horizontal dimensions and sends each column to [`solve_pi_column`](src/tcpyPI/_batch.py).
+
+For one column, follow [`prepare_sounding`](src/tcpyPI/parcel.py) and then
+[`predict_root`](src/tcpyPI/_column.py). If the solver can prove the candidate is unique,
+it returns that equilibrium. Otherwise [the equilibrium search](src/tcpyPI/_equilibria.py)
+checks for additional solutions. The [mathematical notes](docs/solver_mathematics.md)
+explain the bounds used in both paths.
+
+The [xarray entry point](src/tcpyPI/xarray.py) calls `_solve_pi` once per block.
+To check which data enter the calculation, use `tcpyPI.xarray.identify_dataset_variables(ds)`.
+[Field discovery](src/tcpyPI/_xarray_fields.py) selects the variables,
+[grid interpretation](src/tcpyPI/_xarray_grid.py) distinguishes levels from columns,
+and [unit conversion](src/tcpyPI/_xarray_units.py) puts the fields in SI.
+
 ## Sample Data, Outputs, and Notebooks
 
 * **[sample_data.nc](./data/sample_data.nc)** - Monthly mean MERRA-2 fields for 2004 with the BE02 MATLAB outputs, in the v1 mixed units (`degC`, `hPa`, `g/kg`).
