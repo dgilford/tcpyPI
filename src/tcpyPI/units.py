@@ -196,16 +196,13 @@ def _lookup_cf_unit(unit_str: str | None, kind: UnitKind) -> tuple[float, float]
     table = _CF_UNIT_TABLE[kind]
     if norm in table:
         return table[norm]
-    norm = _ratio_spelling(norm) if kind == "humidity_ratio" else undotted_cf_unit(norm)
-    if norm in table:
-        return table[norm]
+    normalize = _ratio_spelling if kind == "humidity_ratio" else undotted_cf_unit
     if norm.endswith(")") and "(" in norm:
         prefix, _, inner = norm[:-1].partition("(")
-        p_key = prefix.strip()
-        i_key = inner.strip()
-        if p_key in table and i_key in table and table[p_key] == table[i_key]:
-            return table[p_key]
-    return None
+        outer_unit = table.get(normalize(prefix.strip()))
+        inner_unit = table.get(normalize(inner.strip()))
+        return outer_unit if outer_unit == inner_unit else None
+    return table.get(normalize(norm))
 
 
 def cf_unit_is_pressure(unit_str: str | None) -> bool:

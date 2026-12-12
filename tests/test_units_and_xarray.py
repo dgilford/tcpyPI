@@ -2199,6 +2199,9 @@ def test_cf_unit_lookup_accepts_udunits_dot_multiplication():
     from tcpyPI.units import resolve_cf_affine_conversion as resolve
 
     assert cf_unit_is_humidity_ratio("kg.kg-1") and cf_unit_is_pressure("N.m-2")
+    assert cf_unit_is_humidity_ratio("kg/kg (kg kg-1)", unscaled_only=True)
+    assert resolve("g kg**-1 (g / kg)", "humidity_ratio", "q") == (1e-3, 0.0)
+    assert not cf_unit_is_humidity_ratio("g kg-1 (kg/kg)")
     assert resolve("g.kg-1", "humidity_ratio", "q") == resolve("g kg-1", "humidity_ratio", "q")
     assert not cf_unit_is_pressure("1.e2 Pa")
 
