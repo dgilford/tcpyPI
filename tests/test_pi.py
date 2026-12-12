@@ -1099,6 +1099,27 @@ def test_uniqueness_proof_and_sweeps_on_single_root_and_era5_multi_root_profiles
     assert evals_upper + evals_lower <= 20
 
 
+@pytest.mark.parametrize(
+    "name, delta_sst, bracket",
+    [
+        # A final slope check proves uniqueness after pressure exclusion stalls.
+        ("era5_bimodal_capped_plume_2013", -0.01, (98_540.0, 98_550.0)),
+        # The lower sweep reaches the pressure tolerance near the sounding top.
+        ("era5_classic_deep_tropics_2013", 6.5, (80_250.0, 80_260.0)),
+    ],
+)
+def test_single_equilibrium_near_an_outflow_transition(name, delta_sst, bracket):
+    """Perturb only SST and check both selections against an independently bracketed root."""
+    base = corpus_sounding(name)
+    fx = base._replace(sst=base.sst + delta_sst)
+    wind, _, _, _, pressure = oracle_potential_intensity(fx, bracket=bracket)
+    for result in _pair(fx):
+        assert result.status == Status.OK
+        assert not result.diagnostics.multiple_equilibria
+        assert result.diagnostics.p_rmw == pytest.approx(pressure, abs=1e-6)
+        assert result.vmax == pytest.approx(wind, abs=1e-8)
+
+
 def test_numba_disabled_pure_python_fallback_parity():
     """TCPYPI_DISABLE_NUMBA=1 reproduces all 13 fixtures under two option sets to 1e-14."""
     expected = solve_all_fixtures()
@@ -1294,6 +1315,8 @@ def test_de_counterexample_2a_cat_clamp_kink_is_inside_the_slope_bound():
     slopes = _g_secant_slopes(ctx, 28_500.0, 29_000.0, 41)
     assert slopes.min() == 0.0 and slopes.max() > 1.0
     assert dg_lo <= 0.0 and slopes.max() <= dg_hi
+    # A span wholly on the clamped side has exactly zero slope.
+    assert g_slope_bounds(29_000.0, 29_010.0, ctx) == (0.0, 0.0, True)
 
 
 def test_de_counterexample_2b_condensate_loading_s_inflection_is_enclosed():
@@ -1400,6 +1423,17 @@ def test_bounds_hold_on_sampled_spans():
 
     assert narrow_checked >= 25
     assert wide_checked >= 100
+
+
+def test_dry_surface_bounds_include_the_launch_point_and_nearby_slopes():
+    """The zero-vapor limit has a dry boundary parcel even when the sea parcel is moist."""
+    ctx = _column_context(EXAMPLE._replace(r=_with(EXAMPLE.r, 0, 0.0)))
+    a, b = 92_600.0, 92_610.0
+    lo, hi, ok = exact_g_interval_bounds(a, a, ctx)
+    assert ok and lo <= a + _eval_ctx_residual(a, ctx)[0] <= hi
+    d_lo, d_hi, ok = g_slope_bounds(a, b, ctx)
+    slopes = _g_secant_slopes(ctx, a, b, 11)
+    assert ok and d_lo <= slopes.min() <= slopes.max() <= d_hi
 
 
 def test_cape_bounds_hold_at_the_ends_of_a_launch_interval():
