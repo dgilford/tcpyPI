@@ -440,12 +440,8 @@ def _potential_intensity_impl(
         tout_nd = out.t_outflow.reshape(horiz_shape)
         diss = options.dissipative_heating
         eff_arr = _efficiency_si(sst_b, tout_nd, dissipative_heating=diss)
-        diseq_arr = _disequilibrium_si(
-            vmax_nd, sst_b, tout_nd, ck_cd=options.ck_cd, dissipative_heating=diss
-        )
-        ln_vmax2_arr, ln_eff_arr, ln_diseq_arr, ln_ck_cd_val = _log_decomposition_si(
-            vmax_nd, sst_b, tout_nd, ck_cd=options.ck_cd, dissipative_heating=diss
-        )
+        diseq_arr = _disequilibrium_si(vmax_nd, eff_arr, options.ck_cd)
+        logs = _log_decomposition_si(vmax_nd, eff_arr, options.ck_cd)
         diag_obj = PotentialIntensityDiagnostics(
             p_rmw=fmt(out.p_rmw, "Pa"),
             cape_star=fmt(out.cape_star, "J / kg"),
@@ -453,10 +449,10 @@ def _potential_intensity_impl(
             cape_ambient=fmt(out.cape_ambient, "J / kg"),
             efficiency=fmt(eff_arr, "dimensionless"),
             disequilibrium=fmt(diseq_arr, "J / kg"),
-            ln_vmax2=plain(ln_vmax2_arr),
-            ln_eff=plain(ln_eff_arr),
-            ln_diseq=plain(ln_diseq_arr),
-            ln_ck_cd=ln_ck_cd_val,
+            ln_vmax2=logs.ln_vmax2,
+            ln_eff=logs.ln_eff,
+            ln_diseq=logs.ln_diseq,
+            ln_ck_cd=logs.ln_ck_cd,
             residual=fmt(out.residual, "Pa"),
             evaluations=plain(out.evaluations),
             multiple_equilibria=plain(out.multiple_equilibria),

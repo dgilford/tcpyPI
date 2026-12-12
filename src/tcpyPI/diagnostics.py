@@ -29,38 +29,24 @@ def _efficiency_si(
         return np.where(denom > 0.0, (sst_arr - t0_arr) / denom, np.nan)
 
 
-def _disequilibrium_si(
-    v_arr: np.ndarray,
-    sst_arr: np.ndarray,
-    t0_arr: np.ndarray,
-    *,
-    ck_cd: float = 0.9,
-    dissipative_heating: bool = True,
-) -> np.ndarray:
-    """Compute BE98 disequilibrium (J/kg) on pre-validated float64 SI arrays."""
-    eff = _efficiency_si(sst_arr, t0_arr, dissipative_heating=dissipative_heating)
+def _disequilibrium_si(wind: np.ndarray, eff: np.ndarray, ck_cd: float) -> np.ndarray:
+    """BE98 disequilibrium (J/kg) using the same efficiency as the log terms."""
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(eff > 0.0, (v_arr * v_arr) / (ck_cd * eff), np.nan)
+        return np.where(eff > 0.0, (wind * wind) / (ck_cd * eff), np.nan)
 
 
-def _log_decomposition_si(
-    v_arr: np.ndarray,
-    sst_arr: np.ndarray,
-    t0_arr: np.ndarray,
-    *,
-    ck_cd: float = 0.9,
-    dissipative_heating: bool = True,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Compute Wing et al. (2015) log terms on pre-validated float64 SI arrays."""
+def _log_decomposition_si(wind: np.ndarray, eff: np.ndarray, ck_cd: float) -> LogDecomposition:
+    """Wing et al. (2015) log terms, with a separate validity mask for zero wind."""
     ln_ck_cd = float(np.log(ck_cd))
-    eff = _efficiency_si(sst_arr, t0_arr, dissipative_heating=dissipative_heating)
     with np.errstate(divide="ignore", invalid="ignore"):
         valid_eff = eff > 0.0
-        valid_v = valid_eff & (v_arr > 0.0)
+        valid_v = valid_eff & (wind > 0.0)
         ln_eff = np.where(valid_eff, np.log(eff), np.nan)
-        ln_vmax2 = np.where(valid_v, 2.0 * np.log(v_arr), np.nan)
+        ln_vmax2 = np.where(valid_v, 2.0 * np.log(wind), np.nan)
         ln_diseq = np.where(valid_v, ln_vmax2 - ln_eff - ln_ck_cd, np.nan)
-    return ln_vmax2, ln_eff, ln_diseq, ln_ck_cd
+    if wind.ndim == 0:
+        return LogDecomposition(float(ln_vmax2), float(ln_eff), float(ln_diseq), ln_ck_cd)
+    return LogDecomposition(ln_vmax2, ln_eff, ln_diseq, ln_ck_cd)
 
 
 def efficiency(sst: Any, t_outflow: Any, *, dissipative_heating: bool = True) -> Any:
@@ -70,10 +56,7 @@ def efficiency(sst: Any, t_outflow: Any, *, dissipative_heating: bool = True) ->
     ``(sst - t_outflow) / t_outflow``; with ``False``, returns ``(sst - t_outflow) / sst``.
     """
     mags, registry = unwrap_pint_inputs([("sst", sst, "K"), ("t_outflow", t_outflow, "K")])
-    sst_raw, t0_raw = mags
-    is_scalar = np.ndim(sst_raw) == 0 and np.ndim(t0_raw) == 0
-    sst_arr = as_float_array(sst_raw)
-    t0_arr = as_float_array(t0_raw)
+    sst_arr, t0_arr = map(as_float_array, mags)
     if registry is None:
         validate_si_plausibility(
             temperatures=[("sst", sst_arr), ("t_outflow", t0_arr)],
@@ -81,7 +64,7 @@ def efficiency(sst: Any, t_outflow: Any, *, dissipative_heating: bool = True) ->
         )
 
     eff = _efficiency_si(sst_arr, t0_arr, dissipative_heating=dissipative_heating)
-    out: Any = float(eff) if is_scalar else eff
+    out: Any = float(eff) if eff.ndim == 0 else eff
     if registry is not None:
         return registry.Quantity(out, "dimensionless")
     return out
@@ -119,9 +102,8 @@ def disequilibrium(
             caller="disequilibrium()",
         )
 
-    diseq = _disequilibrium_si(
-        v_arr, sst_arr, t0_arr, ck_cd=ck_cd, dissipative_heating=dissipative_heating
-    )
+    eff = _efficiency_si(sst_arr, t0_arr, dissipative_heating=dissipative_heating)
+    diseq = _disequilibrium_si(v_arr, eff, ck_cd)
     out: Any = float(diseq) if diseq.ndim == 0 else diseq
     if registry is not None:
         return registry.Quantity(out, "J / kg")
@@ -154,20 +136,5 @@ def log_decomposition(
             caller="log_decomposition()",
         )
 
-    ln_vmax2, ln_eff, ln_diseq, ln_ck_cd = _log_decomposition_si(
-        v_arr, sst_arr, t0_arr, ck_cd=ck_cd, dissipative_heating=dissipative_heating
-    )
-
-    if v_arr.ndim == 0:
-        return LogDecomposition(
-            ln_vmax2=float(ln_vmax2),
-            ln_eff=float(ln_eff),
-            ln_diseq=float(ln_diseq),
-            ln_ck_cd=ln_ck_cd,
-        )
-    return LogDecomposition(
-        ln_vmax2=ln_vmax2,
-        ln_eff=ln_eff,
-        ln_diseq=ln_diseq,
-        ln_ck_cd=ln_ck_cd,
-    )
+    eff = _efficiency_si(sst_arr, t0_arr, dissipative_heating=dissipative_heating)
+    return _log_decomposition_si(v_arr, eff, ck_cd)

@@ -505,6 +505,33 @@ def test_subsurface_nans_skip_fixes_surface_launch_level():
     assert math.isclose(skipped.pmin, trimmed.pmin, rel_tol=1e-14)
 
 
+@pytest.mark.parametrize("heating", [True, False])
+def test_pi_diagnostics_match_standalone_calculations(heating):
+    from tcpyPI import disequilibrium, efficiency, log_decomposition
+
+    fx = EXAMPLE
+    settings = dict(ck_cd=0.8, dissipative_heating=heating)
+    for sst in (fx.sst, np.array([fx.sst, np.nan])):
+        result = potential_intensity(
+            sst=sst,
+            msl=fx.msl,
+            p=fx.p,
+            t=fx.t,
+            mixing_ratio=fx.r,
+            options=PotentialIntensityOptions(**settings),
+            diagnostics=True,
+        )
+        diag = result.diagnostics
+        args = result.vmax, sst, result.t_outflow
+        expected = log_decomposition(*args, **settings)
+        np.testing.assert_equal(
+            diag.efficiency, efficiency(sst, result.t_outflow, dissipative_heating=heating)
+        )
+        np.testing.assert_equal(diag.disequilibrium, disequilibrium(*args, **settings))
+        for field in ("ln_vmax2", "ln_eff", "ln_diseq", "ln_ck_cd"):
+            np.testing.assert_equal(getattr(diag, field), getattr(expected, field))
+
+
 def test_shared_vs_2d_pressure_ascending_and_parallel_modes_are_bit_identical():
     fx = FRANCINE
     n = 150
