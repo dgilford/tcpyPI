@@ -23,6 +23,7 @@ from .units import (
     cf_unit_is_humidity_ratio,
     cf_unit_is_pressure,
     is_pint_quantity,
+    promote_for_conversion,
     resolve_cf_affine_conversion,
     undotted_cf_unit,
 )
@@ -861,15 +862,14 @@ def _resolve_dataset(
 
 
 def _scale_offset_preserve_coord_attrs(da: Any, scale: float, offset: float) -> Any:
+    if scale == 1.0 and offset == 0.0:
+        return da
     xr = _require_xarray()
-    out = da
-    if scale != 1.0 or offset != 0.0:
-        with xr.set_options(keep_attrs=True):
-            if scale != 1.0:
-                out = out * scale
-            if offset != 0.0:
-                out = out + offset
-    return out
+    with xr.set_options(keep_attrs=True):
+        out = promote_for_conversion(da)
+        if scale != 1.0:
+            out = out * scale
+        return out + offset if offset != 0.0 else out
 
 
 def _resolve_da_si_scale_offset(
@@ -922,7 +922,7 @@ def _normalize_da_to_si(
             raise ValueError(
                 f"DataArray '{name}' uses a different pint.UnitRegistry from earlier inputs."
             )
-        dequant = da.pint.to(target_unit).pint.dequantify()
+        dequant = promote_for_conversion(da).pint.to(target_unit).pint.dequantify()
         return dequant, shared_registry, True
 
     # Among pint-quantified inputs only a 1D pressure index coordinate may stay unquantified.

@@ -60,6 +60,23 @@ def test_eager_pi_preserves_masked_dask_observations(quantified):
     assert np.isnan(wind[0]) and np.isfinite(wind[1])
 
 
+def test_pint_converts_low_precision_inputs_and_options_in_float64():
+    ureg = pytest.importorskip("pint").UnitRegistry()
+    fx = SOUNDING_FIXTURES["example"]
+    warm = np.nextafter(np.float32(30), np.float32(31))
+    options = PotentialIntensityOptions(sst_min=ureg.Quantity(np.float32(30), "degC"))
+    assert options.sst_min == 303.15
+    result = potential_intensity(
+        sst=ureg.Quantity(np.array([30, warm], dtype="f4"), "degC"),
+        msl=ureg.Quantity(np.full(2, 1010, dtype="f2"), "hPa"),
+        p=ureg.Quantity(fx.p, "Pa"),
+        t=ureg.Quantity(fx.t, "K"),
+        mixing_ratio=ureg.Quantity(fx.r, "kg/kg"),
+        options=options,
+    )
+    assert list(result.status) == [PotentialIntensityStatus.COLD_SST, PotentialIntensityStatus.OK]
+
+
 def test_pint_quantities_without_xarray():
     pint = pytest.importorskip("pint")
     ureg = pint.UnitRegistry()
@@ -993,6 +1010,35 @@ def _hybrid_grid(xr, *, p_name="PMID", p_attrs=None, lev_attrs=None, time=False)
 
 
 _HYBRID_NAMES = {"sst": "sst", "msl": "msl", "t": "t", "mixing_ratio": "q"}
+
+
+@pytest.mark.parametrize("quantified", [False, True])
+def test_xarray_converts_low_precision_inputs_before_applying_sst_cutoff(quantified):
+    xr = pytest.importorskip("xarray")
+    import tcpyPI.xarray as xr_pi
+
+    warm = np.nextafter(np.float32(30), np.float32(31))
+    ds = (
+        _hybrid_grid(xr)
+        .rename(q="mixing_ratio")
+        .assign(
+            sst=("site", np.array([30, warm], dtype="f4"), {"units": "degC"}),
+            msl=("site", np.full(2, 1010, dtype="f2"), {"units": "hPa"}),
+        )
+    )
+    options = PotentialIntensityOptions(sst_min=303.15)
+    control = xr_pi.potential_intensity(ds.astype("float64"), options=options)
+    if quantified:
+        pint = pytest.importorskip("pint")
+        pytest.importorskip("pint_xarray")
+        ds = ds.pint.quantify(unit_registry=pint.UnitRegistry(force_ndarray_like=True))
+    out = xr_pi.potential_intensity(ds, options=options)
+    assert list(out.status.values) == [
+        PotentialIntensityStatus.COLD_SST,
+        PotentialIntensityStatus.OK,
+    ]
+    wind = out.vmax.pint.dequantify() if quantified else out.vmax
+    np.testing.assert_array_equal(wind.values, control.vmax.values)
 
 
 def test_xarray_pressure_candidates_lie_on_the_grid_of_t():

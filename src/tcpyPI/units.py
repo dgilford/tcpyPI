@@ -107,12 +107,24 @@ def is_pint_quantity(value: Any) -> bool:
     return hasattr(value, "_REGISTRY") and hasattr(value, "magnitude") and hasattr(value, "to")
 
 
+def promote_for_conversion(value: Any) -> Any:
+    """Widen half and single precision before applying a unit scale or offset.
+
+    An hPa-to-Pa factor can overflow float16, and adding 273.15 in float32
+    can erase a difference at the SST cutoff. Keep masks, units and lazy chunks.
+    """
+    dtype = getattr(value, "dtype", None)
+    if dtype is not None and dtype.kind == "f" and dtype.itemsize < 8:
+        return value.astype(np.float64)
+    return value
+
+
 def unwrap_pint_scalar_or_none(value: Any, target_unit: str, name: str) -> float | None:
     """Convert an optional scalar or ``pint.Quantity`` option field to SI ``float``."""
     if value is None:
         return None
     if is_pint_quantity(value):
-        return float(value.to(target_unit).magnitude)
+        return float(promote_for_conversion(value).to(target_unit).magnitude)
     return float(value)
 
 
@@ -145,21 +157,15 @@ def unwrap_pint_inputs(
                 f"pint.Quantity compatible with '{target_unit}' when using Pint inputs."
             )
 
-    registry: Any = None
+    registry = named_inputs[0][1]._REGISTRY
     magnitudes: list[Any] = []
     for name, val, target_unit in named_inputs:
-        if is_pint_quantity(val):
-            reg = val._REGISTRY
-            if registry is None:
-                registry = reg
-            elif reg is not registry:
-                raise ValueError(
-                    f"Input '{name}' uses a different pint.UnitRegistry instance from earlier "
-                    "arguments; all Pint inputs must share one UnitRegistry."
-                )
-            magnitudes.append(val.to(target_unit).magnitude)
-        else:
-            magnitudes.append(val)
+        if val._REGISTRY is not registry:
+            raise ValueError(
+                f"Input '{name}' uses a different pint.UnitRegistry instance from earlier "
+                "arguments; all Pint inputs must share one UnitRegistry."
+            )
+        magnitudes.append(promote_for_conversion(val).to(target_unit).magnitude)
     return magnitudes, registry
 
 
