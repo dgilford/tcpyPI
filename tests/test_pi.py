@@ -36,18 +36,12 @@ from tcpyPI import (
 )
 from tcpyPI import PotentialIntensityStatus as Status
 from tcpyPI._bounds import (
-    _dry_adiabat_is_coldest,
-    _make_launch,
-    _make_parcel,
-    _step,
     exact_g_interval_bounds,
-    fast_cape_upper_and_tout_min,
     fast_g_lower_bound,
     g_lower_bound_without_ascent,
     g_slope_bounds,
     g_slope_bounds_by_outflow,
     launch_pressure_cap,
-    parcel_cape_and_tout_bounds,
 )
 from tcpyPI._column import (
     _DISTINCT_ROOT_SEP_PA,
@@ -67,6 +61,14 @@ from tcpyPI._equilibria import (
     lowest_equilibrium,
 )
 from tcpyPI._numba import NUMBA_DISABLED
+from tcpyPI._parcel_bounds import (
+    _dry_adiabat_is_coldest,
+    _make_launch,
+    _make_parcel,
+    _step,
+    fast_cape_upper_and_tout_min,
+    parcel_cape_and_tout_bounds,
+)
 from tcpyPI.parcel import lift_parcel_prepared, prepare_sounding
 from tcpyPI.status import PARCEL_NO_BUOYANCY, PARCEL_OK, PARCEL_TOP_TRUNCATED
 from tcpyPI.thermodynamics import mixing_ratio, saturation_vapor_pressure
