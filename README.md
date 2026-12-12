@@ -92,6 +92,18 @@ sample_pi = xr_pi.potential_intensity(
 )
 ```
 
+When using Dask with `pint-xarray`, chunk the input before quantifying it, or use
+`ds.pint.chunk(...)` on a quantified dataset. The result combines Pint quantities
+with plain arrays such as `status`. For this combination, xarray's `Dataset.compute()`
+can raise `Mixing chunked array types is not supported`. Use Dask to compute the
+whole dataset while keeping the units and integer flags.
+
+```python
+import dask
+
+(result,) = dask.compute(pi_ds)
+```
+
 ### 3. Standardized Sounding & Fixed-Point Diagnostics (`tcpyPI.plotting`)
 
 When `matplotlib` is installed, `tcpyPI.plotting.plot_sounding` renders a 4-panel diagnostic figure (environmental $T$/$T_d$/$T_v$ & sea-surface parcel path, parcel buoyancy $\Delta T_\rho$, cumulative work $W^*(p)$ vs $W_b(p)$, and the eyewall fixed-point residual $F(p_{\text{rmw}}) = G(p_{\text{rmw}}) - p_{\text{rmw}}$ with equilibrium and outflow-jump markers):

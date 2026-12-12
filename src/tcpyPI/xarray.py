@@ -1085,6 +1085,9 @@ def potential_intensity(
     compiled batch engine across eager NumPy or lazy Dask chunks, and returns a CF-1.8
     attributed ``xarray.Dataset``. Separate CF ragged observations into individual profiles
     before calling. A common vertical axis on an array of independent profiles is supported.
+
+    With both Dask and Pint, use ``(result,) = dask.compute(lazy_result)`` to compute
+    the mixed dataset of quantified physical variables and plain status flags.
     """
     xr = _require_xarray()
 

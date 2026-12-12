@@ -323,6 +323,28 @@ def test_pint_xarray_quantified_round_trip():
         assert "units" in deq["vmax"].attrs
 
 
+def test_dask_computes_quantified_results_and_plain_flags_together():
+    xr = pytest.importorskip("xarray")
+    pint = pytest.importorskip("pint")
+    pytest.importorskip("pint_xarray")
+    dask = pytest.importorskip("dask")
+    from dask.callbacks import Callback
+
+    ureg = pint.UnitRegistry(force_ndarray_like=True)
+    ds = _hybrid_grid(xr).rename(q="mixing_ratio")
+    expected = tcpyPI.xarray.potential_intensity(ds, diagnostics=True)
+    quantified = ds.chunk({"site": 1}).pint.quantify(unit_registry=ureg)
+    tasks = []
+    with Callback(pretask=lambda key, *args: tasks.append(key)):
+        lazy = tcpyPI.xarray.potential_intensity(quantified, diagnostics=True)
+    assert not tasks
+    (result,) = dask.compute(lazy)
+    assert result.vmax.data._REGISTRY is ureg
+    assert result.status.pint.units is None and result.status.dtype == np.uint8
+    assert result.evaluations.pint.units is None and result.evaluations.dtype == np.int32
+    xr.testing.assert_equal(result.pint.dequantify(), expected)
+
+
 def test_batch_era5_pressure_stride_37_does_not_false_trigger_unit_guard():
     """512 x 37 reversed ERA5 profiles (100..100000 Pa) must not alias index 0 (100 Pa) as hPa."""
     fx = SOUNDING_FIXTURES["francine_issue77"]
