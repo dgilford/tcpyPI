@@ -25,7 +25,6 @@ from .units import (
     is_pint_quantity,
     promote_for_conversion,
     resolve_cf_affine_conversion,
-    undotted_cf_unit,
 )
 
 if TYPE_CHECKING:
@@ -91,9 +90,6 @@ _FIELD_RULES: dict[str, _FieldRule] = {
         grib_short_names=("q", "spfh"),
     ),
 }
-_RELATIVE_HUMIDITY_UNITS = ("%", "percent", "rh")
-# Units accepted for a humidity field identified only by its GRIB_shortName.
-_GRIB_MASS_RATIO_UNITS = ("kg/kg", "kg kg**-1", "kg kg-1", "kg kg^-1", "1", "dimensionless")
 # Pressure coordinate / variable names (lower-cased) in fallback search order.
 _PRESSURE_COORD_NAMES = (
     *"pressure_level isobaricinhpa isobaric plev lev level lv_isbl0".split(),
@@ -477,15 +473,6 @@ def _da_has_pressure_units(da: Any, *, allow_1d_coord_inference: bool = False) -
     return False
 
 
-def _da_has_humidity_ratio_units(da: Any, *, allow_missing: bool = False) -> bool:
-    if _da_is_pint(da):
-        return bool(da.variable._data.check("[]"))
-    units = _cf_units(da)
-    if units is None:
-        return allow_missing
-    return cf_unit_is_humidity_ratio(units)
-
-
 def _drop_grib_scalar_coords(item: Any) -> Any:
     drop_c = [c for c in _GRIB_SCALAR_LEVEL_COORDS if c in item.coords and c not in item.dims]
     return item.drop_vars(drop_c) if drop_c else item
@@ -596,23 +583,20 @@ def _classify_humidity(
     if not set(var.dims) <= grid_dims or not any(d in var.dims for d in t_vertical):
         return None
     std = _norm_std_name(var.attrs) or _norm_std_name(var.attrs, "GRIB_cfName")
-    units_str = _norm_units(var.attrs)
-    if units_str in _RELATIVE_HUMIDITY_UNITS:
-        return None
-    if not _da_has_humidity_ratio_units(var, allow_missing=assume_si_units):
-        return None
+    units = format(var.variable._data.units, "D") if _da_is_pint(var) else _cf_units(var)
     # A declared quantity takes precedence over both the variable name and short name.
     for kind in ("mixing_ratio", "specific_humidity"):
         rule = _FIELD_RULES[kind]
         matches = std in rule.cf_names if std else name.lower() in rule.names
         if matches:
-            return kind
+            valid = cf_unit_is_humidity_ratio(units) if units else assume_si_units
+            return kind if valid else None
     # A bare GRIB shortName ('q') is trusted only with explicit, unambiguous kg/kg units.
     if (
         std is None
         and _attr_text(var.attrs, "GRIB_shortName").lower()
         in _FIELD_RULES["specific_humidity"].grib_short_names
-        and (_da_is_pint(var) or undotted_cf_unit(units_str) in _GRIB_MASS_RATIO_UNITS)
+        and cf_unit_is_humidity_ratio(units, unscaled_only=True)
     ):
         return "specific_humidity"
     return None

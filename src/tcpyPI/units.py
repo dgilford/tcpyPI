@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
+from functools import cache
 from typing import Any, Literal
 
 import numpy as np
@@ -63,18 +64,11 @@ _CF_UNIT_TABLE: dict[UnitKind, dict[str, tuple[float, float]]] = {
     },
     "humidity_ratio": {
         "kg/kg": (1.0, 0.0),
-        "kg kg**-1": (1.0, 0.0),
-        "kg kg-1": (1.0, 0.0),
-        "kg kg^-1": (1.0, 0.0),
         "g/g": (1.0, 0.0),
-        "g g**-1": (1.0, 0.0),
-        "g g-1": (1.0, 0.0),
         "1": (1.0, 0.0),
         "dimensionless": (1.0, 0.0),
         "g/kg": (1e-3, 0.0),
-        "g kg**-1": (1e-3, 0.0),
-        "g kg-1": (1e-3, 0.0),
-        "g kg^-1": (1e-3, 0.0),
+        "gram/kilogram": (1e-3, 0.0),
     },
 }
 
@@ -169,15 +163,29 @@ def unwrap_pint_inputs(
     return magnitudes, registry
 
 
+@cache
+def _cf_registry() -> Any:
+    """Share a lazy Pint registry for parsing CF metadata outside the built-in table."""
+    import pint
+
+    return pint.UnitRegistry()
+
+
 def undotted_cf_unit(norm: str) -> str:
-    """Write the UDUNITS dot multiplication of a lower-cased unit ("kg.kg-1") with a space."""
-    return re.sub(r"(?<=[a-z0-9])\.(?=[a-z])", " ", norm)
+    """Write UDUNITS dot multiplication ("kg.kg-1") with a space."""
+    return re.sub(r"(?<=[A-Za-z0-9])\.(?=[A-Za-z])", " ", norm)
 
 
 def _udunits_as_pint(unit_str: str) -> str:
     """Rewrite UDUNITS products and exponents ("kg.m-1.s-2") as pint reads them."""
-    spaced = re.sub(r"(?<=[A-Za-z0-9])\.(?=[A-Za-z])", " ", unit_str.strip())
+    spaced = undotted_cf_unit(unit_str.strip())
     return re.sub(r"(?<=[A-Za-z])([-+]?\d+)(?![\w.])", r"**\1", spaced)
+
+
+def _ratio_spelling(unit: str) -> str:
+    """Normalize g.kg-1, g kg**-1 and Pint's g / kg to g/kg."""
+    unit = re.sub(r"\s*/\s*", "/", undotted_cf_unit(unit.strip()))
+    return re.sub(r"\s+(\w+)(?:\*\*|\^)?-1$", r"/\1", unit)
 
 
 def _lookup_cf_unit(unit_str: str | None, kind: UnitKind) -> tuple[float, float] | None:
@@ -188,9 +196,9 @@ def _lookup_cf_unit(unit_str: str | None, kind: UnitKind) -> tuple[float, float]
     table = _CF_UNIT_TABLE[kind]
     if norm in table:
         return table[norm]
-    dotted = undotted_cf_unit(norm)
-    if dotted in table:
-        return table[dotted]
+    norm = _ratio_spelling(norm) if kind == "humidity_ratio" else undotted_cf_unit(norm)
+    if norm in table:
+        return table[norm]
     if norm.endswith(")") and "(" in norm:
         prefix, _, inner = norm[:-1].partition("(")
         p_key = prefix.strip()
@@ -205,9 +213,23 @@ def cf_unit_is_pressure(unit_str: str | None) -> bool:
     return _lookup_cf_unit(unit_str, "pressure") is not None
 
 
-def cf_unit_is_humidity_ratio(unit_str: str | None) -> bool:
-    """Return ``True`` if ``unit_str`` is a recognized mass-ratio humidity unit."""
-    return _lookup_cf_unit(unit_str, "humidity_ratio") is not None
+def cf_unit_is_humidity_ratio(unit_str: str | None, *, unscaled_only: bool = False) -> bool:
+    """Recognize mass ratios, optionally requiring values already expressed in kg/kg."""
+    conversion = _lookup_cf_unit(unit_str, "humidity_ratio")
+    if conversion is not None:
+        return not unscaled_only or conversion == (1.0, 0.0)
+    if not unit_str or unscaled_only:
+        return False
+    # Pint treats percentages and angles as dimensionless too. Require two actual
+    # masses for unfamiliar ratios, including spellings emitted by dequantify().
+    parts = _ratio_spelling(unit_str).split("/")
+    if len(parts) != 2 or not all(unit.isalpha() for unit in parts):
+        return False
+    try:
+        registry = _cf_registry()
+        return all(registry.Quantity(1, unit).check("[mass]") for unit in parts)
+    except (ImportError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def resolve_cf_affine_conversion(
@@ -243,7 +265,7 @@ def resolve_cf_affine_conversion(
 
     target = _TARGET_SI_UNIT[kind]
     try:
-        import pint
+        ureg = _cf_registry()
     except ImportError as exc:
         supported = ", ".join(sorted(table))
         raise ValueError(
@@ -251,7 +273,6 @@ def resolve_cf_affine_conversion(
             f"or install 'pint' to parse arbitrary units compatible with '{target}')."
         ) from exc
 
-    ureg = pint.UnitRegistry()
     spellings = dict.fromkeys((str(unit_str), _udunits_as_pint(str(unit_str))))
     error: Exception | None = None
     for spelling in spellings:

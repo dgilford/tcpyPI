@@ -1634,6 +1634,46 @@ def test_humidity_uses_the_declared_quantity_before_grib_and_variable_aliases():
     xr.testing.assert_identical(xr_pi.potential_intensity(grid), expected)
 
 
+def test_humidity_discovery_survives_quantifying_and_dequantifying():
+    xr = pytest.importorskip("xarray")
+    pint = pytest.importorskip("pint")
+    pytest.importorskip("pint_xarray")
+    import tcpyPI.xarray as xr_pi
+
+    reg = pint.UnitRegistry(force_ndarray_like=True)
+    grid = _hybrid_grid(xr)
+    expected = xr_pi.potential_intensity(grid, mixing_ratio="q")
+    for units, scale in (
+        ("kg/kg", 1),
+        ("g / kg", 1e3),
+        ("mg/kg", 1e6),
+        ("ug/kg", 1e9),
+        ("percent", 100),
+    ):
+        ds = grid.assign(q=grid.q * scale)
+        ds.q.attrs = {"units": units, "GRIB_shortName": "q"}
+        quantified = ds.pint.quantify(unit_registry=reg)
+        for variant in (ds, quantified, quantified.pint.dequantify()):
+            if units == "kg/kg":
+                assert (
+                    xr_pi.identify_dataset_variables(variant)["humidity_kind"]
+                    == "specific_humidity"
+                )
+            else:
+                with pytest.raises(ValueError, match="humidity"):
+                    xr_pi.identify_dataset_variables(variant)
+
+            variant.q.attrs["standard_name"] = "humidity_mixing_ratio"
+            if units == "percent":
+                with pytest.raises(ValueError, match="humidity"):
+                    xr_pi.identify_dataset_variables(variant)
+                continue
+            result = xr_pi.potential_intensity(variant)
+            if variant is quantified:
+                result = result.pint.dequantify()
+            xr.testing.assert_allclose(result, expected)
+
+
 def test_xarray_grib_humidity_accepts_udunits_dot_multiplication():
     """A bare GRIB ``q`` is specific humidity in ``kg.kg-1`` as in ``kg kg-1``."""
     xr = pytest.importorskip("xarray")
@@ -2144,9 +2184,13 @@ def test_cf_unit_lookup_accepts_udunits_dot_multiplication():
 def test_pint_fallback_reads_udunits_products_and_exponents():
     """Units outside the built-in table may be written ``mg.kg-1`` as well as ``mg/kg``."""
     pytest.importorskip("pint")
+    from tcpyPI.units import cf_unit_is_humidity_ratio
     from tcpyPI.units import resolve_cf_affine_conversion as resolve
 
+    for other in ("kg/(", "m/m", "percent", "radian", "unknown/kg"):
+        assert not cf_unit_is_humidity_ratio(other)
     for spelling in ("mg/kg", "mg.kg-1", "mg kg-1"):
+        assert cf_unit_is_humidity_ratio(spelling)
         assert resolve(spelling, "humidity_ratio", "q") == pytest.approx((1.0e-6, 0.0))
     for spelling in ("kg.m-1.s-2", "kg m-1 s-2"):
         assert resolve(spelling, "pressure", "p") == pytest.approx((1.0, 0.0))
