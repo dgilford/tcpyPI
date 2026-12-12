@@ -347,6 +347,32 @@ SOUNDING_FIXTURES["zero_pi_subcritical"] = SOUNDING_FIXTURES["example"]._replace
 )
 
 
+def hybrid_grid(xr, *, p_name="PMID", p_attrs=None, lev_attrs=None, time=False):
+    """Two sites on hybrid levels whose pressures differ, with a nominal ``lev`` axis in hPa."""
+    fx = SOUNDING_FIXTURES["example"]
+    ps = np.array([100_000.0, 90_000.0])
+    field = ps[:, None] * (fx.p / 100_000.0)[None, :]
+    dims = ("time", "site", "lev") if time else ("site", "lev")
+    repeats = (3, 2, 1) if time else (2, 1)
+    if p_attrs is None:
+        p_attrs = {"units": "Pa", "standard_name": "air_pressure"}
+    if lev_attrs is None:
+        lev_attrs = {"units": "hPa", "formula_terms": "a: hyam b: hybm p0: P0 ps: PS"}
+    coords = {"lev": ("lev", fx.p / 100.0, lev_attrs)}
+    if time:
+        coords["time"] = ("time", np.array(["2020-01-01", "2020-01-02", "2020-01-03"], "M8[ns]"))
+    return xr.Dataset(
+        data_vars={
+            "sst": ("site", [fx.sst, fx.sst], {"units": "K"}),
+            "msl": ("site", [fx.msl, fx.msl], {"units": "Pa"}),
+            "t": (dims, np.tile(fx.t, repeats), {"units": "K"}),
+            "q": (dims, np.tile(fx.r, repeats), {"units": "kg/kg"}),
+            p_name: (("site", "lev"), field, p_attrs),
+        },
+        coords=coords,
+    )
+
+
 def deep_stratosphere_sounding() -> SoundingFixture:
     """Tropical troposphere under a 195 K isothermal stratosphere up to 0.5 hPa (SST unset)."""
     p_trop = np.array(

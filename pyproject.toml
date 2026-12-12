@@ -134,7 +134,7 @@ h5py = "*"
 dask-core = "*"
 
 [tool.pixi.feature.xarray.tasks]
-xarray-tests = "python -m pytest -n auto tests/test_units_and_xarray.py tests/test_xarray_formats.py tests/test_run_sample.py"
+xarray-tests = "python -m pytest -n auto tests/test_units_and_xarray.py tests/test_xarray_formats.py tests/test_xarray_grid.py tests/test_run_sample.py"
 
 [tool.pixi.feature.units.dependencies]
 pint = ">=0.24"
