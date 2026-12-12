@@ -17,17 +17,17 @@ import numpy as np
 
 from ._inputs import PIInputs
 from ._potential_intensity import PotentialIntensityOptions, _solve_pi
+from ._xarray_units import (
+    has_pressure_units,
+    is_quantified,
+    normalize,
+    pressure_scale,
+    require_xarray,
+    unit_attr,
+)
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .status import cf_status_attrs
-from .units import (
-    UnitKind,
-    as_float_array,
-    cf_unit_is_humidity_ratio,
-    cf_unit_is_pressure,
-    is_pint_quantity,
-    promote_for_conversion,
-    resolve_cf_affine_conversion,
-)
+from .units import as_float_array, cf_unit_is_humidity_ratio
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -145,16 +145,6 @@ _ARCO_PI_VARIABLES = (
     "specific_humidity",
 )
 
-# Canonical SI ``(kind, unit)`` of every potential_intensity() input.
-_SI_TARGETS: dict[str, tuple[UnitKind, str]] = {
-    "sst": ("temperature", "K"),
-    "msl": ("pressure", "Pa"),
-    "p": ("pressure", "Pa"),
-    "t": ("temperature", "K"),
-    "mixing_ratio": ("humidity_ratio", "kg/kg"),
-    "specific_humidity": ("humidity_ratio", "kg/kg"),
-}
-
 
 class _OutputField(NamedTuple):
     """CF metadata and dtype of one output variable."""
@@ -197,20 +187,6 @@ _DIAGNOSTIC_FIELDS: dict[str, _OutputField] = {
 _PINT_UNITS = {"m s-1": "m / s", "Pa": "Pa", "K": "K", "J kg-1": "J / kg", "1": "dimensionless"}
 
 
-def _require_xarray() -> Any:
-    try:
-        import xarray as xr
-    except ImportError as exc:
-        raise ImportError(
-            "tcpyPI.xarray requires 'xarray' to be installed (e.g. `pip install xarray`)."
-        ) from exc
-    return xr
-
-
-def _da_is_pint(da: Any) -> bool:
-    return is_pint_quantity(da.variable._data)
-
-
 def _attr_text(attrs: dict[str, Any], key: str) -> str:
     return str(attrs.get(key, "")).strip()
 
@@ -225,40 +201,10 @@ def _norm_std_name(attrs: dict[str, Any], key: str = "standard_name") -> str | N
     return s
 
 
-def _cf_units(da: Any) -> str | None:
-    """Return the non-blank ``attrs["units"]`` of ``da`` as written, else ``None``."""
-    units = da.attrs.get("units")
-    if units is None or not str(units).strip():
-        return None
-    return str(units)
-
-
 def _norm_units(attrs: dict[str, Any]) -> str:
     """Return ``attrs["units"]`` lower-cased with collapsed whitespace (``""`` if absent)."""
     raw = attrs.get("units")
     return "" if raw is None else " ".join(str(raw).strip().lower().split())
-
-
-def _infer_1d_pressure_coord_scale(da: Any) -> tuple[float, float] | None:
-    """Infer ``hPa`` vs ``Pa`` scale for an un-attributed 1D pressure coordinate.
-
-    A Dask-backed array is not inspected: reading its values would compute it.
-    """
-    if da.ndim != 1 or getattr(da, "chunks", None) is not None:
-        return None
-    try:
-        vals = np.asarray(da.values, dtype=np.float64)
-    except Exception:
-        return None
-    finite = vals[np.isfinite(vals)]
-    if finite.size < 2 or float(np.min(finite)) <= 0.0:
-        return None
-    p_max = float(np.max(finite))
-    if 500.0 <= p_max <= 1100.0:
-        return (100.0, 0.0)
-    if 50_000.0 <= p_max <= 115_000.0:
-        return (1.0, 0.0)
-    return None
 
 
 def _is_perturbation_var(attrs: dict[str, Any]) -> bool:
@@ -301,7 +247,7 @@ def _holds_nominal_levels(da: Any) -> bool:
     words = set(long_name.split())
     if not _NOMINAL_VALUE_WORDS.isdisjoint(words):
         # "reference" describes many things: only a pressure is a reference pressure.
-        return "pressure" in words or _da_has_pressure_units(da)
+        return "pressure" in words or has_pressure_units(da)
     return not _MODEL_LEVEL_WORDS.isdisjoint(words) and not _PRESSURE_FIELD_RE.search(long_name)
 
 
@@ -339,7 +285,7 @@ def _declares_vertical(coord: Any, *, axis_only: bool = False) -> bool:
     return not axis_only and (
         str(coord.name).lower() in _VERTICAL_DIM_NAMES
         or (_norm_std_name(attrs) or "").lower() in _VERTICAL_STD_NAMES
-        or _da_has_pressure_units(coord)
+        or has_pressure_units(coord)
         or _holds_nominal_levels(coord)
     )
 
@@ -464,17 +410,6 @@ def _vertical_axes(da: Any, horiz_dims: set[Any]) -> _VerticalAxes:
     return _VerticalAxes(possible, declared, scalar_level)
 
 
-def _da_has_pressure_units(da: Any, *, allow_1d_coord_inference: bool = False) -> bool:
-    if _da_is_pint(da):
-        return bool(da.variable._data.check("[pressure]"))
-    units = _cf_units(da)
-    if units is not None:
-        return cf_unit_is_pressure(units)
-    if allow_1d_coord_inference:
-        return _infer_1d_pressure_coord_scale(da) is not None
-    return False
-
-
 def _drop_grib_scalar_coords(item: Any) -> Any:
     drop_c = [c for c in _GRIB_SCALAR_LEVEL_COORDS if c in item.coords and c not in item.dims]
     return item.drop_vars(drop_c) if drop_c else item
@@ -482,7 +417,7 @@ def _drop_grib_scalar_coords(item: Any) -> Any:
 
 def _merge_dataset_sequence(datasets: Sequence[Any]) -> Any:
     """Merge a sequence of Datasets (e.g. ``cfgrib.open_datasets('era5.grib')``)."""
-    xr = _require_xarray()
+    xr = require_xarray()
     if not datasets:
         raise ValueError("Empty Dataset sequence passed to potential_intensity().")
     cleaned: list[Any] = []
@@ -498,7 +433,7 @@ def _merge_dataset_sequence(datasets: Sequence[Any]) -> Any:
 
 def _validate_shared_coordinates(items: Sequence[Any]) -> None:
     """Ensure shared coordinates (including scalar vs indexed) do not conflict across inputs."""
-    xr = _require_xarray()
+    xr = require_xarray()
     coord_sets: list[Any] = []
     scalar_map: dict[str, list[Any]] = {}
     indexed_map: dict[str, list[Any]] = {}
@@ -585,7 +520,7 @@ def _classify_humidity(
     if not set(var.dims) <= grid_dims or not any(d in var.dims for d in t_vertical):
         return None
     std = _norm_std_name(var.attrs) or _norm_std_name(var.attrs, "GRIB_cfName")
-    units = format(var.variable._data.units, "D") if _da_is_pint(var) else _cf_units(var)
+    units = format(var.variable._data.units, "D") if is_quantified(var) else unit_attr(var)
     # A declared quantity takes precedence over both the variable name and short name.
     for kind in ("mixing_ratio", "specific_humidity"):
         rule = _FIELD_RULES[kind]
@@ -674,13 +609,11 @@ def _pressure_candidates(
                 continue
 
         known_name = is_alias or _attr_text(var.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
-        unitless_field = (
-            assume_si_units and var.ndim > 1 and not _cf_units(da) and not _da_is_pint(da)
-        )
-        if not unitless_field and not _da_has_pressure_units(
-            da, allow_1d_coord_inference=assume_si_units and known_name
-        ):
-            continue
+        if not has_pressure_units(da):
+            if not assume_si_units or unit_attr(da) is not None or is_quantified(da):
+                continue
+            if var.ndim == 1 and not (known_name and pressure_scale(da) is not None):
+                continue
         if is_index:
             index_pressure = name
         elif is_alias:
@@ -754,7 +687,7 @@ def _feature_dims(variables: Any, sizes: Any, feature_type: str = "") -> set[Any
 def _resolve_dataset(
     ds: Any, specs: dict[str, Any], mixing_ratio: Any, specific_humidity: Any, assume_si_units: bool
 ) -> tuple[dict[str, Any], _VerticalAxes]:
-    xr = _require_xarray()
+    xr = require_xarray()
     if not isinstance(ds, xr.Dataset):
         raise TypeError(f"'data' must be an xarray.Dataset or None, got {type(ds).__name__}.")
     if mixing_ratio is not None and specific_humidity is not None:
@@ -842,83 +775,6 @@ def _resolve_dataset(
         "humidity": hum_da,
         "humidity_kind": humidity_kind,
     }, axes
-
-
-def _scale_offset_preserve_coord_attrs(da: Any, scale: float, offset: float) -> Any:
-    if scale == 1.0 and offset == 0.0:
-        return da
-    xr = _require_xarray()
-    with xr.set_options(keep_attrs=True):
-        out = promote_for_conversion(da)
-        if scale != 1.0:
-            out = out * scale
-        return out + offset if offset != 0.0 else out
-
-
-def _resolve_da_si_scale_offset(
-    da: Any, kind: UnitKind, name: str, *, assume_si_units: bool = False
-) -> tuple[float, float, bool]:
-    """Return ``(scale, offset, units_explicitly_verified)`` for ``da``."""
-    units = _cf_units(da)
-    if units is not None:
-        sc, off = resolve_cf_affine_conversion(units, kind, name)
-        return sc, off, True
-
-    if not assume_si_units:
-        resolve_cf_affine_conversion(None, kind, name)
-
-    # A 1-D pressure without units whose largest value looks like hPa (500..1100) is taken
-    # as hPa; anything larger is Pa, as assume_si_units says. A Dask array is not inspected.
-    if name == "p" and kind == "pressure" and da.ndim == 1 and getattr(da, "chunks", None) is None:
-        inferred = _infer_1d_pressure_coord_scale(da)
-        if inferred is not None:
-            return inferred[0], inferred[1], False
-        vals = np.asarray(da.values, dtype=np.float64)
-        finite = vals[np.isfinite(vals)]
-        if finite.size < 2 or float(np.min(finite)) <= 0.0 or float(np.max(finite)) <= 1100.0:
-            raise ValueError(
-                f"1D pressure coordinate '{da.name or name}' has no 'units' attribute and "
-                "its values are not positive or lie below the hPa (500..1100) range of a "
-                "sounding that starts near the surface; set attrs['units'] explicitly."
-            )
-    return 1.0, 0.0, False
-
-
-def _normalize_da_to_si(
-    da: Any,
-    kind: UnitKind,
-    target_unit: str,
-    name: str,
-    expect_pint: bool,
-    shared_registry: Any,
-    *,
-    assume_si_units: bool = False,
-) -> tuple[Any, Any, bool]:
-    """Return ``(da in SI without pint units, shared pint registry, units_verified)``."""
-    if expect_pint and _da_is_pint(da):
-        import pint_xarray  # noqa: F401
-
-        reg = da.variable._data._REGISTRY
-        if shared_registry is None:
-            shared_registry = reg
-        elif reg is not shared_registry:
-            raise ValueError(
-                f"DataArray '{name}' uses a different pint.UnitRegistry from earlier inputs."
-            )
-        dequant = promote_for_conversion(da).pint.to(target_unit).pint.dequantify()
-        return dequant, shared_registry, True
-
-    # Among pint-quantified inputs only a 1D pressure index coordinate may stay unquantified.
-    if expect_pint and not (name == "p" and da.ndim == 1):
-        raise TypeError(
-            f"Mixed quantified and unquantified DataArrays: '{name}' must also wrap a "
-            f"pint.Quantity compatible with '{target_unit}'."
-        )
-    scale, offset, verified = _resolve_da_si_scale_offset(
-        da, kind, name, assume_si_units=assume_si_units
-    )
-    scaled = _scale_offset_preserve_coord_attrs(da, scale, offset)
-    return scaled, (shared_registry if expect_pint else None), verified
 
 
 def _identify_vertical_dim(
@@ -1012,7 +868,7 @@ def open_arco_era5(
     Requires ``xarray``, ``zarr``, and (for ``gs://`` URLs) ``gcsfs``. Anonymous GCS access
     (``token="anon"``) is configured automatically when ``store`` starts with ``"gs://"``.
     """
-    xr = _require_xarray()
+    xr = require_xarray()
     opts = storage_options
     if opts is None and isinstance(store, str) and store.startswith("gs://"):
         opts = {"token": "anon"}
@@ -1046,9 +902,9 @@ def open_arco_era5(
         if u_str == "hectopascal(hpa)":
             level_units = "hPa"
         elif not u_str:
-            inferred = _infer_1d_pressure_coord_scale(ds["level"])
+            inferred = pressure_scale(ds["level"])
             if inferred is not None:
-                level_units = "Pa" if inferred[0] == 1.0 else "hPa"
+                level_units = "Pa" if inferred == 1.0 else "hPa"
             elif isinstance(store, str) and store == ARCO_ERA5_ZARR_URL:
                 level_units = "hPa"
         if level_units is not None:
@@ -1091,7 +947,7 @@ def potential_intensity(
     With both Dask and Pint, use ``(result,) = dask.compute(lazy_result)`` to compute
     the mixed dataset of quantified physical variables and plain status flags.
     """
-    xr = _require_xarray()
+    xr = require_xarray()
 
     specs: dict[str, Any] = {"sst": sst, "msl": msl, "p": p, "t": t}
     hum_kind: _HumidityKind
@@ -1129,20 +985,13 @@ def potential_intensity(
 
     _validate_shared_coordinates(tuple(inputs.values()))
 
-    any_pint = any(_da_is_pint(x) for x in inputs.values())
-    reg: Any = None
-    si: dict[str, Any] = {}
-    all_units_verified = True
-    for name, da_in in inputs.items():
-        kind, target_unit = _SI_TARGETS[name]
-        si[name], reg, verified = _normalize_da_to_si(
-            da_in, kind, target_unit, name, any_pint, reg, assume_si_units=assume_si_units
-        )
-        all_units_verified = all_units_verified and verified
-
-    vdim = _identify_vertical_dim(si["sst"], si["msl"], si["p"], si["t"], si[hum_kind], axes)
-    for name in ("p", "t", hum_kind):
-        _check_single_vertical_chunk(si[name], vdim, name)
+    raw = PIInputs(
+        inputs["sst"], inputs["msl"], inputs["p"], inputs["t"], inputs[hum_kind], hum_kind
+    )
+    si, reg, all_units_verified = normalize(raw, assume_si_units=assume_si_units)
+    vdim = _identify_vertical_dim(si.sst, si.msl, si.p, si.t, si.humidity, axes)
+    for name, da in (("p", si.p), ("t", si.t), (hum_kind, si.humidity)):
+        _check_single_vertical_chunk(da, vdim, name)
 
     fields = {**_RESULT_FIELDS, **(_DIAGNOSTIC_FIELDS if diagnostics else {})}
     out_dtypes = [field.dtype for field in fields.values()]
@@ -1165,11 +1014,11 @@ def potential_intensity(
 
     outputs = xr.apply_ufunc(
         _ufunc_wrapper,
-        si["sst"],
-        si["msl"],
-        si["p"],
-        si["t"],
-        si[hum_kind],
+        si.sst,
+        si.msl,
+        si.p,
+        si.t,
+        si.humidity,
         input_core_dims=[[], [], [vdim], [vdim], [vdim]],
         output_core_dims=[[] for _ in out_dtypes],
         output_dtypes=out_dtypes,
@@ -1188,9 +1037,7 @@ def potential_intensity(
             attrs={"long_name": "Natural logarithm of exchange coefficient ratio Ck/Cd"},
         )
 
-    if any_pint and reg is not None:
-        import pint_xarray  # noqa: F401
-
+    if reg is not None:
         pint_units = {
             name: _PINT_UNITS[field.units]
             for name, field in fields.items()
