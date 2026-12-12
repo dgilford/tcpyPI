@@ -827,8 +827,18 @@ def test_xarray_hybrid_level_coordinate_is_not_read_as_pressure():
     # Two air-pressure fields on the vertical dimension are ambiguous.
     twice = ds.rename({"pressure": "pa_mid"}).assign(pa_alt=lambda d: d["pa_mid"] * 1.0)
     twice["pa_alt"].attrs = dict(ds["pressure"].attrs)
-    with pytest.raises(ValueError, match="Ambiguous 'p'"):
-        xr_pi.identify_dataset_variables(twice, **names)
+    for alias in ("pa_alt", "P", "pressure"):
+        named = twice if alias == "pa_alt" else twice.rename(pa_alt=alias)
+        with pytest.raises(ValueError, match="Ambiguous 'p'"):
+            xr_pi.identify_dataset_variables(named, **names)
+        other = 1.03 * named["pa_mid"]
+        other.attrs = {"units": "Pa", "long_name": "pressure at lower layer interface"}
+        named = named.assign({alias: other})
+        assert xr_pi.identify_dataset_variables(named, **names)["p"].name == "pa_mid"
+        xr.testing.assert_identical(
+            xr_pi.potential_intensity(named, **names),
+            xr_pi.potential_intensity(named, p="pa_mid", **names),
+        )
 
     # Without a pressure field the nominal levels are refused, not used.
     with pytest.raises(ValueError, match="holds nominal levels"):

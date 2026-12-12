@@ -701,108 +701,71 @@ def _detect_humidity(
 def _pressure_candidates(
     ds: Any, t_da: Any, horiz_dims: set[Any], assume_si_units: bool, axes: _VerticalAxes
 ) -> list[str]:
-    """Return the candidate pressure coordinates / per-column pressure variables in ``ds``.
+    """Rank the level coordinate, CF pressure fields and name aliases on the sounding grid.
 
-    The coordinate of the vertical dimension of ``t`` is preferred when there is exactly one
-    such dimension; otherwise ``_PRESSURE_COORD_NAMES`` are searched, and then the variables
-    and auxiliary coordinates with ``standard_name="air_pressure"`` on the vertical dimension
-    of ``t`` (more than one is reported as ambiguous; with that dimension open, an N-D one
-    spans every candidate and a 1-D one names it). An axis that does not itself carry
-    that standard name yields to another variable that does: a dataset on pressure levels has
-    none, and one on model levels has the pressures there.
-
-    A candidate must lie on the grid of ``t``: cell bounds, variables with a dimension that
-    ``t`` and the surface fields lack, and pressures on another vertical axis are passed over.
-    So are nominal levels and variables that declare another quantity.
-
-    Without units (``assume_si_units``) an N-D variable is taken at its word and so is a 1-D
-    one with ``standard_name="air_pressure"``, whose values the unit normalization then
-    checks; a 1-D variable known by its name alone must also hold values that look like Pa
-    or hPa of a sounding that starts near the surface.
+    A CF pressure index identifies an isobaric grid. Otherwise declared air-pressure fields
+    take precedence over aliases on a known vertical. With the vertical open, retain every
+    viable alternative so the caller can disambiguate.
     """
-    extra_dims = axes.candidates
-    bounds = _bounds_variable_names(ds)
+    vertical = axes.candidates
+    if not vertical:
+        return []
+    axis = vertical[0] if len(vertical) == 1 else None
     grid_dims = set(t_da.dims) | horiz_dims
-    open_dims = axes.possible
+    bounds = _bounds_variable_names(ds)
+    fields: list[str] = []
+    aliases: list[str] = []
+    index_pressure: str | None = None
 
-    def reads_as_pressure(da: Any, *, by_values: bool) -> bool:
-        if _da_has_pressure_units(da, allow_1d_coord_inference=assume_si_units and by_values):
-            return True
-        if not assume_si_units or _cf_units(da) is not None or _da_is_pint(da):
-            return False
-        return da.ndim > 1 or (_norm_std_name(da.attrs) or "").lower() == "air_pressure"
-
-    def on_grid(name: str) -> bool:
-        var = ds[name]
-        return (
-            name not in bounds
-            and set(var.dims) <= grid_dims
-            and (not extra_dims or any(d in extra_dims for d in var.dims))
-            and not _is_perturbation_var(var.attrs)
+    for key, var in ds.variables.items():
+        name = str(key)
+        is_index = key == axis
+        is_field = (_norm_std_name(var.attrs) or "").lower() == "air_pressure"
+        is_alias = name.lower() in _PRESSURE_COORD_NAMES
+        if not (is_index or is_field or is_alias) or key in bounds:
+            continue
+        if not set(var.dims) <= grid_dims or not any(d in var.dims for d in vertical):
+            continue
+        da = ds[key]
+        if (
+            _is_other_pressure(var.attrs)
+            or _is_perturbation_var(var.attrs)
+            or _holds_nominal_levels(da)
+        ):
+            continue
+        if var.ndim == 1 and axes.conflict(var.dims[0]) is not None:
+            continue
+        known_name = is_alias or (
+            is_index and _attr_text(var.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
         )
+        if not _da_has_pressure_units(da, allow_1d_coord_inference=assume_si_units and known_name):
+            if not (
+                assume_si_units
+                and _cf_units(da) is None
+                and not _da_is_pint(da)
+                and (var.ndim > 1 or is_field)
+            ):
+                continue
+        if is_index:
+            if is_field:
+                return [name]
+            index_pressure = name
+        elif is_field and (var.ndim == 1 or all(d in var.dims for d in vertical)):
+            fields.append(name)
+        elif is_alias:
+            aliases.append(name)
 
-    def spans_the_vertical(var: Any) -> bool:
-        if var.ndim == 1:  # names the vertical, unless the final choice would refuse it
-            return var.dims[0] in extra_dims and axes.conflict(var.dims[0]) is None
-        return bool(extra_dims) and all(d in var.dims for d in extra_dims)
-
-    by_std_name = [
-        str(name)
-        for name, var in ds.variables.items()
-        if name not in ds.dims
-        and (_norm_std_name(var.attrs) or "").lower() == "air_pressure"
-        and spans_the_vertical(ds[name])
-        and on_grid(str(name))
-        and reads_as_pressure(ds[name], by_values=False)
-    ]
-
-    def axis_or_fields(name: str) -> list[str]:
-        is_air_pressure = (_norm_std_name(ds[name].attrs) or "").lower() == "air_pressure"
-        return [name] if is_air_pressure or not by_std_name else by_std_name
-
-    if len(extra_dims) == 1 and extra_dims[0] in ds.coords:
-        vdim = str(extra_dims[0])
-        coord = ds.coords[vdim]
-        known_axis = (
-            vdim.lower() in _PRESSURE_COORD_NAMES
-            or _attr_text(coord.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
-        )
-        if not (
-            _is_perturbation_var(coord.attrs)
-            or _holds_nominal_levels(coord)
-            or _is_other_pressure(coord.attrs)
-        ) and reads_as_pressure(coord, by_values=known_axis):
-            return axis_or_fields(vdim)
-    # With the vertical of t settled the first name on the list wins. While it is open (more
-    # than one dimension could be it, counting those the search screens out for their length
-    # or labels) the pressure is what settles it: every name and every variable that declares
-    # ``air_pressure`` counts, and two are ambiguous.
-    settled = len(extra_dims) < 2 and (len(open_dims) < 2 or bool(axes.declared))
-    by_lower = {str(k).lower(): str(k) for k in list(ds.coords) + list(ds.data_vars)}
-    found: list[str] = []
-    for low_name in _PRESSURE_COORD_NAMES:
-        if low_name not in by_lower:
-            continue
-        actual_name = by_lower[low_name]
-        cand_da = ds[actual_name]
-        if not on_grid(actual_name) or _holds_nominal_levels(cand_da):
-            continue
-        if _is_other_pressure(cand_da.attrs):
-            continue  # a model level number or a surface pressure under a name from the list
-        if not reads_as_pressure(cand_da, by_values=True):
-            continue
-        if cand_da.ndim == 1:
-            if axes.conflict(cand_da.dims[0]) is not None:
-                continue  # the choice of the vertical dimension would refuse it
-            hits = axis_or_fields(actual_name)
-        elif any(d in open_dims for d in cand_da.dims):
-            hits = [actual_name]
-        else:
-            continue
-        if settled:
-            return hits
-        found += [name for name in hits if name not in found]
-    return found + [name for name in by_std_name if name not in found]
+    if axis is not None:
+        if fields:
+            return fields
+        if index_pressure is not None:
+            return [index_pressure]
+        if aliases:
+            # Preserve the documented alias order; names with the same spelling ignoring
+            # case have equal priority.
+            first = min(_PRESSURE_COORD_NAMES.index(n.lower()) for n in aliases)
+            return [n for n in aliases if n.lower() == _PRESSURE_COORD_NAMES[first]]
+    return fields + aliases
 
 
 def identify_dataset_variables(
@@ -884,7 +847,9 @@ def identify_dataset_variables(
         extra_dims = axes.candidates
         p_cands = _pressure_candidates(ds, t_da, horiz_dims, assume_si_units, axes)
         p_hint = "Pass p='<coord_or_var>' explicitly."
-        if any(d in ds.coords and _holds_nominal_levels(ds[d]) for d in extra_dims):
+        if not extra_dims:
+            p_hint = f"The dimensions {t_da.dims!r} of 't' cannot be the vertical dimension."
+        elif any(d in ds.coords and _holds_nominal_levels(ds[d]) for d in extra_dims):
             p_hint = (
                 "The vertical coordinate holds nominal levels (a hybrid, sigma or reference "
                 "pressure coordinate); pass the air pressure of each column as p='<var>'."
