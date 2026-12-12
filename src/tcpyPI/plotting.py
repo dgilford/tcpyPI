@@ -18,7 +18,7 @@ from ._column import (
     compute_p_floor,
     pressure_drop,
 )
-from ._inputs import as_mixing_ratio, pi_arrays
+from ._inputs import PIInputs, as_mixing_ratio, pi_arrays
 from ._potential_intensity import (
     PotentialIntensityDiagnostics,
     PotentialIntensityOptions,
@@ -66,6 +66,76 @@ _BADGE_COLORS = {(0,): FIG_POS_INK, (1, 2): FIG_TEAL, (3, 4, 5): FIG_BLUE, (10, 
 # Candidate-branch (colour, alpha where unselected) by role; "shallow" / "single" use the default.
 _BRANCH_STYLES = {"deep": (FIG_ORANGE, 0.45), "mid": (FIG_GRAY, 0.45)}
 _BRANCH_STYLE_DEFAULT = (FIG_BLUE, 0.42)
+
+
+_DEFAULT_OPTIONS = PotentialIntensityOptions()
+
+
+def plot_sounding(
+    *,
+    sst: Any,
+    msl: Any,
+    p: Any,
+    t: Any,
+    mixing_ratio: Any = None,
+    specific_humidity: Any = None,
+    options: PotentialIntensityOptions = _DEFAULT_OPTIONS,
+    thermo: ThermoConstants = EMANUEL_THERMO,
+    title: str | None = None,
+    subtitle: str | None = None,
+    figsize: tuple[float, float] = (17.2, 7.6),
+    p_min_scan_pa: float | None = None,
+    fig: Any = None,
+) -> Any:
+    """Create a standardized Skew-T, buoyancy-region, work, and multi-branch PI diagnostic figure.
+
+    Layout & Styling
+    ----------------
+    - **Column 1 — Skew-T / log-p Sounding**: Environmental ``T``, ``Td``, ``Tv``, sea-surface
+      parcel path(s), skewed isotherms (making 1–3 K inversions and dry slots stand upright),
+      and explicit horizontal markers for any missing/unphysical data levels.
+    - **Column 2 — Parcel Buoyancy ``b(p)`` (K)**: Log-pressure axis where area is proportional
+      to work, discrete sounding-level dots, ``#2E9E58`` green buoyant / ``#D8453C`` coral-red
+      non-buoyant fills up to the highest candidate LNB, signed region work labels (``+W`` /
+      ``-W`` in J/kg), and filled/hollow candidate LNB markers on ``b = 0``.
+    - **Column 3 — Running Buoyancy Work ``W(p)`` (J/kg)**: Continuous ``W*(p)`` and boundary
+      ``W_b(p)`` curves matching ``CAPE*`` and showing multi-hump candidate maxima.
+    - **Column 4 — Candidate Branches ``W_c(p)`` & Fixed-Point Residual ``F_c(p)``**: Stacked
+      shared-pressure panels plotting every candidate LNB branch (thick where selected, thin
+      continuation where unselected) across ties and marking equilibria ``A`` / ``B``.
+    """
+    try:
+        import matplotlib.pyplot as plt
+    except ModuleNotFoundError as exc:  # pragma: no cover
+        raise ModuleNotFoundError(
+            "tcpyPI.plotting.plot_sounding requires 'matplotlib' to be installed."
+        ) from exc
+
+    fields, _ = pi_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
+    ctx, profile = _prepare_plot(fields, options, thermo)
+    if fig is None:
+        fig = plt.figure(figsize=figsize, dpi=140, facecolor=_WHITE)
+    else:
+        fig.clf()
+
+    ax_prof, ax_buoy, ax_work, ax_wc, ax_fp = _plot_axes(fig, ctx)
+    _draw_header(fig, ctx, title, subtitle)
+    _draw_skewt_panel(ax_prof, ctx, *profile)
+    _draw_buoyancy_panel(ax_buoy, ctx)
+    _draw_work_panel(ax_work, ctx)
+
+    curves = None
+    if ctx.can_lift:
+        curves = scan_fixed_point_curve(
+            sst=ctx.sst,
+            msl=ctx.msl,
+            env=ctx.env,
+            options=options,
+            thermo=thermo,
+            p_min_scan_pa=p_min_scan_pa,
+        )
+    _draw_branches_panel(ax_wc, ax_fp, ctx, curves)
+    return fig
 
 
 @dataclass(frozen=True)
@@ -580,9 +650,6 @@ def _bisect_outflow_jump(ctx: ColumnContext, prev: _ScanPoint, cur: _ScanPoint) 
     return []
 
 
-_DEFAULT_OPTIONS = PotentialIntensityOptions()
-
-
 def _auto_scan_floor_pa(ctx: ColumnContext, options: PotentialIntensityOptions) -> float:
     """Choose a lower scan pressure that frames the returned equilibria (or hypercane turnover)."""
     msl, env = ctx.p_msl, ctx.env
@@ -680,6 +747,11 @@ class _PlotContext:
     y_bot_hpa: float = math.nan
     y_top_hpa: float = math.nan
 
+    @property
+    def can_lift(self) -> bool:
+        # prepare_sounding returns an empty environment for invalid observations.
+        return self.env.p.size >= 2 and math.isfinite(self.sst) and math.isfinite(self.msl)
+
     def returned_states(self) -> list[tuple[str | None, PotentialIntensityResult]]:
         """Finite eyewall states to report, tagged ``A`` (upper) / ``B`` (lower) when two."""
         main, alt = self.res_main, self.res_alt
@@ -705,6 +777,107 @@ class _PlotContext:
                 thermo=self.thermo,
             )
         return None
+
+
+class _ProfileData(NamedTuple):
+    """The original observations, including levels discarded by the solver."""
+
+    p_hpa: np.ndarray
+    t_k: np.ndarray
+    td_k: np.ndarray
+    flagged_levels: list[tuple[np.ndarray, str, str]]
+
+
+def _prepare_plot(
+    fields: PIInputs, options: PotentialIntensityOptions, thermo: ThermoConstants
+) -> tuple[_PlotContext, _ProfileData]:
+    """Solve the sounding and prepare its observed and parcel profiles for plotting."""
+    sst_f, msl_f = float(fields.sst.item()), float(fields.msl.item())
+    p_arr, t_arr, h_arr = fields.p, fields.t, fields.humidity
+    if p_arr.ndim != 1 or t_arr.shape != p_arr.shape or h_arr.shape != p_arr.shape:
+        raise ValueError(
+            "plot_sounding draws one column: 'p', 't' and the humidity must be 1D arrays of "
+            f"equal length, got shapes {p_arr.shape}, {t_arr.shape} and {h_arr.shape}."
+        )
+    sounding = fields._replace(sst=sst_f, msl=msl_f)
+    solve = partial(potential_intensity, **sounding.arguments(), thermo=thermo, diagnostics=True)
+    res_main = solve(options=options)
+    status = PotentialIntensityStatus(int(np.asarray(res_main.status).item()))
+    multiple = _diagnostics(res_main).multiple_equilibria
+    res_alt: PotentialIntensityResult | None = None
+    if status == PotentialIntensityStatus.OK_MULTIPLE_EQUILIBRIA or multiple:
+        res_alt = solve(options=replace(options, equilibrium=_other_equilibrium(options)))
+
+    # Retain the raw humidity for marking bad observations, even if a level
+    # is eventually clipped by p_top or the missing-data policy.
+    valid_p = p_arr[np.isfinite(p_arr) & (p_arr > 0.0)]
+    if valid_p.size >= 2 and valid_p[0] < valid_p[-1]:
+        p_arr, t_arr, h_arr = p_arr[::-1], t_arr[::-1], h_arr[::-1]
+    r_arr = as_mixing_ratio(h_arr, fields.humidity_kind)
+    columns = (np.ascontiguousarray(a) for a in (p_arr, t_arr, r_arr))
+    k = options._to_kernel_options()
+    env, _ = prepare_sounding(
+        *columns,
+        k.p_top,
+        k.skip_subsurface_nans,
+        k.zero_missing_upper_humidity,
+        thermo,
+        np.empty(0),
+        False,
+    )
+    ctx = _PlotContext(sst_f, msl_f, env, options, thermo, status, res_main, res_alt)
+    if ctx.can_lift:
+        ctx = _trace_eyewall_profiles(ctx)
+
+    p_hpa = p_arr / 100.0
+    dewpoint = _dewpoint_from_mixing_ratio(p_arr, np.maximum(0.0, r_arr), thermo)
+    fin_t, fin_h = np.isfinite(t_arr), np.isfinite(h_arr)
+    flagged = [
+        (p_hpa[~fin_t], FIG_RED, "Missing T (NaN)"),
+        (p_hpa[fin_t & ~fin_h], FIG_ORANGE, "Missing q/r (NaN)"),
+        (p_hpa[fin_h & (h_arr < 0.0)], "#7C3AED", "Unphysical q/r < 0"),
+    ]
+    profile = _ProfileData(p_hpa, t_arr, dewpoint, flagged)
+    bottom, top = _pressure_limits(ctx, profile)
+    return replace(ctx, y_bot_hpa=bottom, y_top_hpa=top), profile
+
+
+def _trace_eyewall_profiles(ctx: _PlotContext) -> _PlotContext:
+    """Trace each solution at its eyewall pressure, or the ambient parcel on failure."""
+    es = saturation_vapor_pressure(ctx.sst, ctx.thermo)
+
+    def trace(result: PotentialIntensityResult) -> ParcelProfileCurves | None:
+        pressure = float(_diagnostics(result).p_rmw) if result.ok else ctx.msl
+        profile = ctx.trace_from_eyewall(ctx.sst, es, pressure)
+        return _mark_reported_outflow(profile, result) if result.ok else profile
+
+    primary = trace(ctx.res_main)
+    secondary = trace(ctx.res_alt) if ctx.res_alt is not None and ctx.res_alt.ok else None
+    return replace(ctx, primary=primary, secondary=secondary)
+
+
+def _pressure_limits(ctx: _PlotContext, profile: _ProfileData) -> tuple[float, float]:
+    """Include the retained sounding, flagged observations and all reported outflows."""
+    top = [50.0, ctx.options.p_top / 100.0]
+    for levels, _, _ in profile.flagged_levels:
+        top.extend(levels.tolist())
+    if ctx.env.p.size:
+        top.append(float(ctx.env.p[-1]) / 100.0)
+    if ctx.primary is not None:
+        top.append(ctx.primary.p_outflow_pa / 100.0)
+        top.extend(c.p_lnb_pa / 100.0 for c in ctx.primary.candidates)
+    if ctx.secondary is not None:
+        top.append(ctx.secondary.p_outflow_pa / 100.0)
+    highest = min(level for level in top if math.isfinite(level) and level > 0.0)
+
+    p = profile.p_hpa
+    observed = p[np.isfinite(p) & (p > 0.0)]
+    bottom = [1025.0]
+    if math.isfinite(ctx.msl):
+        bottom.append(ctx.msl / 100.0 + 10.0)
+    if observed.size:
+        bottom.append(float(observed.max()) + 10.0)
+    return max(bottom), max(1e-2, highest * 0.78)
 
 
 def _mark_reported_outflow(
@@ -760,6 +933,39 @@ def _is_root(diag: PotentialIntensityDiagnostics) -> bool:
 def _status_badge_color(status: PotentialIntensityStatus) -> str:
     code = int(status)
     return next((color for codes, color in _BADGE_COLORS.items() if code in codes), FIG_NEG_INK)
+
+
+def _plot_axes(fig: Any, ctx: _PlotContext) -> tuple[Any, Any, Any, Any, Any]:
+    """Apply the same log-pressure scale and level markers to all three profiles."""
+    from matplotlib.ticker import NullFormatter, NullLocator, ScalarFormatter
+
+    margins = {"left": 0.048, "right": 0.985, "bottom": 0.095, "wspace": 0.19, "hspace": 0.16}
+    ratios = {"height_ratios": [0.68, 1.32], "width_ratios": [1.16, 0.88, 0.88, 1.18]}
+    top = 0.77 if len(ctx.returned_states()) == 2 else 0.80
+    gs = fig.add_gridspec(2, 4, top=top, **margins, **ratios)
+    ax_prof, ax_buoy, ax_work = (fig.add_subplot(gs[:, col]) for col in range(3))
+    ax_wc = fig.add_subplot(gs[0, 3])
+    ax_fp = fig.add_subplot(gs[1, 3], sharex=ax_wc)
+
+    ptop_pa = ctx.options.p_top
+    y_top_hpa, y_bot_hpa = ctx.y_top_hpa, ctx.y_bot_hpa
+    yticks = [lv for lv in _PRESSURE_TICKS_HPA if y_top_hpa <= lv <= y_bot_hpa]
+    for ax_y in (ax_prof, ax_buoy, ax_work):
+        ax_y.set_yscale("log")
+        ax_y.set_ylim(y_bot_hpa, y_top_hpa)
+        _style_pgf_axis(ax_y)
+        ax_y.set_yticks(yticks)
+        ax_y.yaxis.set_major_formatter(ScalarFormatter())
+        ax_y.yaxis.set_minor_locator(NullLocator())
+        ax_y.yaxis.set_minor_formatter(NullFormatter())
+        for yv in yticks:
+            ax_y.axhline(yv, color=FIG_GRID, lw=0.6, zorder=0)
+        if ptop_pa > 0.0:
+            ax_y.axhline(ptop_pa / 100.0, color=FIG_GRAY, ls=(0, (4, 3)), lw=0.8, zorder=1)
+    ax_buoy.tick_params(labelleft=False)
+    ax_work.tick_params(labelleft=False)
+
+    return ax_prof, ax_buoy, ax_work, ax_wc, ax_fp
 
 
 def _style_pgf_axis(ax: Any, hide_x_labels: bool = False) -> None:
@@ -1260,168 +1466,6 @@ def _draw_header(fig: Any, ctx: _PlotContext, title: str | None, subtitle: str |
         name = ctx.status.name
         line_s = f"No finite eyewall equilibrium returned ({name} -> all float outputs NaN)"
         fig.text(x0, y_sol, line_s, fontsize=8.8, color=badge_col, **bold)
-
-
-def plot_sounding(
-    *,
-    sst: Any,
-    msl: Any,
-    p: Any,
-    t: Any,
-    mixing_ratio: Any = None,
-    specific_humidity: Any = None,
-    options: PotentialIntensityOptions = _DEFAULT_OPTIONS,
-    thermo: ThermoConstants = EMANUEL_THERMO,
-    title: str | None = None,
-    subtitle: str | None = None,
-    figsize: tuple[float, float] = (17.2, 7.6),
-    p_min_scan_pa: float | None = None,
-    fig: Any = None,
-) -> Any:
-    """Create a standardized Skew-T, buoyancy-region, work, and multi-branch PI diagnostic figure.
-
-    Layout & Styling
-    ----------------
-    - **Column 1 — Skew-T / log-p Sounding**: Environmental ``T``, ``Td``, ``Tv``, sea-surface
-      parcel path(s), skewed isotherms (making 1–3 K inversions and dry slots stand upright),
-      and explicit horizontal markers for any missing/unphysical data levels.
-    - **Column 2 — Parcel Buoyancy ``b(p)`` (K)**: Log-pressure axis where area is proportional
-      to work, discrete sounding-level dots, ``#2E9E58`` green buoyant / ``#D8453C`` coral-red
-      non-buoyant fills up to the highest candidate LNB, signed region work labels (``+W`` /
-      ``-W`` in J/kg), and filled/hollow candidate LNB markers on ``b = 0``.
-    - **Column 3 — Running Buoyancy Work ``W(p)`` (J/kg)**: Continuous ``W*(p)`` and boundary
-      ``W_b(p)`` curves matching ``CAPE*`` and showing multi-hump candidate maxima.
-    - **Column 4 — Candidate Branches ``W_c(p)`` & Fixed-Point Residual ``F_c(p)``**: Stacked
-      shared-pressure panels plotting every candidate LNB branch (thick where selected, thin
-      continuation where unselected) across ties and marking equilibria ``A`` / ``B``.
-    """
-    try:
-        import matplotlib.pyplot as plt
-        from matplotlib.ticker import NullFormatter, NullLocator, ScalarFormatter
-    except ModuleNotFoundError as exc:  # pragma: no cover
-        raise ModuleNotFoundError(
-            "tcpyPI.plotting.plot_sounding requires 'matplotlib' to be installed."
-        ) from exc
-
-    fields, _ = pi_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
-    sst_f, msl_f = float(fields.sst.item()), float(fields.msl.item())
-    p_arr, t_arr, h_arr = fields.p, fields.t, fields.humidity
-    if p_arr.ndim != 1 or t_arr.shape != p_arr.shape or h_arr.shape != p_arr.shape:
-        raise ValueError(
-            "plot_sounding draws one column: 'p', 't' and the humidity must be 1D arrays of "
-            f"equal length, got shapes {p_arr.shape}, {t_arr.shape} and {h_arr.shape}."
-        )
-    r_arr = as_mixing_ratio(h_arr, fields.humidity_kind)
-    sounding = fields._replace(sst=sst_f, msl=msl_f)
-    solve = partial(potential_intensity, **sounding.arguments(), thermo=thermo, diagnostics=True)
-    res_main = solve(options=options)
-    status = PotentialIntensityStatus(int(np.asarray(res_main.status).item()))
-    multiple = _diagnostics(res_main).multiple_equilibria
-    res_alt: PotentialIntensityResult | None = None
-    if status == PotentialIntensityStatus.OK_MULTIPLE_EQUILIBRIA or multiple:
-        res_alt = solve(options=replace(options, equilibrium=_other_equilibrium(options)))
-
-    # Orient the sounding surface-first for plotting and parcel tracing.
-    p_plot, t_plot, r_plot, h_plot = p_arr, t_arr, r_arr, h_arr
-    fin_p = np.isfinite(p_arr) & (p_arr > 0.0)
-    if np.sum(fin_p) >= 2 and p_arr[fin_p][0] < p_arr[fin_p][-1]:
-        p_plot, t_plot, r_plot, h_plot = (a[::-1] for a in (p_arr, t_arr, r_arr, h_arr))
-    td_plot = _dewpoint_from_mixing_ratio(p_plot, np.maximum(0.0, r_plot), thermo)
-    kopts = options._to_kernel_options()
-    ptop_pa = kopts.p_top
-    columns = (np.ascontiguousarray(a, dtype=np.float64) for a in (p_plot, t_plot, r_plot))
-    policy = (ptop_pa, kopts.skip_subsurface_nans, kopts.zero_missing_upper_humidity)
-    env, prep_code = prepare_sounding(*columns, *policy, thermo, np.empty(0), False)
-    can_lift = prep_code == 0 and len(env.p) >= 2 and math.isfinite(sst_f) and math.isfinite(msl_f)
-
-    if fig is None:
-        fig = plt.figure(figsize=figsize, dpi=140, facecolor=_WHITE)
-    else:
-        fig.clf()
-    ctx = _PlotContext(sst_f, msl_f, env, options, thermo, status, res_main, res_alt)
-    margins = {"left": 0.048, "right": 0.985, "bottom": 0.095, "wspace": 0.19, "hspace": 0.16}
-    ratios = {"height_ratios": [0.68, 1.32], "width_ratios": [1.16, 0.88, 0.88, 1.18]}
-    top = 0.77 if len(ctx.returned_states()) == 2 else 0.80
-    gs = fig.add_gridspec(2, 4, top=top, **margins, **ratios)
-    ax_prof, ax_buoy, ax_work = (fig.add_subplot(gs[:, col]) for col in range(3))
-    ax_wc = fig.add_subplot(gs[0, 3])
-    ax_fp = fig.add_subplot(gs[1, 3], sharex=ax_wc)
-    _draw_header(fig, ctx, title, subtitle)
-
-    # Sea-surface saturated parcel(s) launched at the returned eyewall pressure(s).
-    prof_primary: ParcelProfileCurves | None = None
-    prof_secondary: ParcelProfileCurves | None = None
-    if can_lift:
-        es_sst = saturation_vapor_pressure(sst_f, thermo)
-        p_ref = float(_diagnostics(res_main).p_rmw) if res_main.ok else msl_f
-        prof_primary = ctx.trace_from_eyewall(sst_f, es_sst, p_ref)
-        if res_main.ok:
-            prof_primary = _mark_reported_outflow(prof_primary, res_main)
-        if res_alt is not None and res_alt.ok:
-            p_alt = float(_diagnostics(res_alt).p_rmw)
-            prof_secondary = _mark_reported_outflow(
-                ctx.trace_from_eyewall(sst_f, es_sst, p_alt), res_alt
-            )
-
-    p_hpa_plot = p_plot / 100.0
-    fin_p_plot = np.isfinite(p_hpa_plot) & (p_hpa_plot > 0.0)
-    fin_t, fin_h = np.isfinite(t_plot), np.isfinite(h_plot)
-    flagged_levels = [
-        (p_hpa_plot[~fin_t], FIG_RED, "Missing T (NaN)"),
-        (p_hpa_plot[fin_t & ~fin_h], FIG_ORANGE, "Missing q/r (NaN)"),
-        (p_hpa_plot[fin_h & (h_plot < 0.0)], "#7C3AED", "Unphysical q/r < 0"),
-    ]
-
-    # Upper log-pressure extent from p_top, retained sounding top, outflow(s) and flagged levels.
-    top_refs_hpa = [ptop_pa / 100.0, *np.concatenate([lv for lv, _, _ in flagged_levels]).tolist()]
-    if prep_code == 0 and len(env.p) > 0:
-        top_refs_hpa.append(float(env.p[-1]) / 100.0)
-    if prof_primary is not None:
-        top_refs_hpa.append(prof_primary.p_outflow_pa / 100.0)
-        top_refs_hpa.extend(cand.p_lnb_pa / 100.0 for cand in prof_primary.candidates)
-    if prof_secondary is not None:
-        top_refs_hpa.append(prof_secondary.p_outflow_pa / 100.0)
-    valid_refs_hpa = [ref for ref in top_refs_hpa if math.isfinite(ref) and ref > 0.0]
-    y_top_hpa = max(1e-2, min([50.0, *valid_refs_hpa]) * 0.78)
-    y_bot_hpa = max(
-        1025.0,
-        (msl_f / 100.0 + 10.0) if math.isfinite(msl_f) else 1020.0,
-        (float(np.max(p_hpa_plot[fin_p_plot])) + 10.0) if np.any(fin_p_plot) else 1020.0,
-    )
-    limits = {"y_bot_hpa": y_bot_hpa, "y_top_hpa": y_top_hpa}
-    ctx = replace(ctx, primary=prof_primary, secondary=prof_secondary, **limits)
-
-    yticks = [lv for lv in _PRESSURE_TICKS_HPA if y_top_hpa <= lv <= y_bot_hpa]
-    for ax_y in (ax_prof, ax_buoy, ax_work):
-        ax_y.set_yscale("log")
-        ax_y.set_ylim(y_bot_hpa, y_top_hpa)
-        _style_pgf_axis(ax_y)
-        ax_y.set_yticks(yticks)
-        ax_y.yaxis.set_major_formatter(ScalarFormatter())
-        ax_y.yaxis.set_minor_locator(NullLocator())
-        ax_y.yaxis.set_minor_formatter(NullFormatter())
-        for yv in yticks:
-            ax_y.axhline(yv, color=FIG_GRID, lw=0.6, zorder=0)
-        if ptop_pa > 0.0:
-            ax_y.axhline(ptop_pa / 100.0, color=FIG_GRAY, ls=(0, (4, 3)), lw=0.8, zorder=1)
-    ax_buoy.tick_params(labelleft=False)
-    ax_work.tick_params(labelleft=False)
-
-    _draw_skewt_panel(ax_prof, ctx, p_hpa_plot, t_plot, td_plot, flagged_levels)
-    _draw_buoyancy_panel(ax_buoy, ctx)
-    _draw_work_panel(ax_work, ctx)
-    fp_curves = None
-    if can_lift:
-        fp_curves = scan_fixed_point_curve(
-            sst=sst_f,
-            msl=msl_f,
-            env=env,
-            options=options,
-            thermo=thermo,
-            p_min_scan_pa=p_min_scan_pa,
-        )
-    _draw_branches_panel(ax_wc, ax_fp, ctx, fp_curves)
-    return fig
 
 
 __all__ = [
