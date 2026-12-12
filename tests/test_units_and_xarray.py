@@ -1041,6 +1041,29 @@ def test_xarray_converts_low_precision_inputs_before_applying_sst_cutoff(quantif
     np.testing.assert_array_equal(wind.values, control.vmax.values)
 
 
+def test_cf_pressure_does_not_disappear_when_its_units_need_conversion():
+    xr = pytest.importorskip("xarray")
+    import tcpyPI.xarray as xr_pi
+
+    ds = _hybrid_grid(xr, p_name="p_air", lev_attrs={"units": "hPa"}).rename(q="mixing_ratio")
+    expected = xr_pi.potential_intensity(ds, p="p_air")
+    assert expected.vmax[0] != expected.vmax[1]
+    for units, scale in (("bar", 1e-5), ("atm", 1 / 101325), ("dyn cm-2", 10), ("kg m-1 s-2", 1)):
+        field = ds.p_air * scale
+        field.attrs = {"standard_name": "air_pressure", "units": units}
+        other = ds.assign(p_air=field)
+        assert xr_pi.identify_dataset_variables(other)["p"].name == "p_air"
+        if importlib.util.find_spec("pint") is None:
+            with pytest.raises(ValueError, match="install 'pint'"):
+                xr_pi.potential_intensity(other)
+        else:
+            xr.testing.assert_allclose(xr_pi.potential_intensity(other), expected)
+
+    ds.p_air.attrs["units"] = "meters"
+    with pytest.raises(ValueError, match="meters"):
+        xr_pi.potential_intensity(ds)
+
+
 def test_xarray_pressure_candidates_lie_on_the_grid_of_t():
     """Cell bounds and pressures on another grid are not the pressure of the sounding."""
     xr = pytest.importorskip("xarray")

@@ -683,23 +683,25 @@ def _pressure_candidates(
             continue
         if var.ndim == 1 and axes.conflict(var.dims[0]) is not None:
             continue
-        known_name = is_alias or (
-            is_index and _attr_text(var.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
-        )
-        if not _da_has_pressure_units(da, allow_1d_coord_inference=assume_si_units and known_name):
-            if not (
-                assume_si_units
-                and _cf_units(da) is None
-                and not _da_is_pint(da)
-                and (var.ndim > 1 or is_field)
-            ):
-                continue
-        if is_index:
-            if is_field:
+        # A CF declaration identifies the field independently of its units. Let the
+        # normalizer convert (or reject) them before an alias can hide the real pressure.
+        if is_field:
+            if is_index:
                 return [name]
+            if var.ndim == 1 or all(d in var.dims for d in vertical):
+                fields.append(name)
+                continue
+
+        known_name = is_alias or _attr_text(var.attrs, "long_name").lower() in _PRESSURE_LONG_NAMES
+        unitless_field = (
+            assume_si_units and var.ndim > 1 and not _cf_units(da) and not _da_is_pint(da)
+        )
+        if not unitless_field and not _da_has_pressure_units(
+            da, allow_1d_coord_inference=assume_si_units and known_name
+        ):
+            continue
+        if is_index:
             index_pressure = name
-        elif is_field and (var.ndim == 1 or all(d in var.dims for d in vertical)):
-            fields.append(name)
         elif is_alias:
             aliases.append(name)
 
