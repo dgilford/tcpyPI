@@ -18,6 +18,7 @@ from ._column import (
     compute_p_floor,
     pressure_drop,
 )
+from ._inputs import as_mixing_ratio, pi_arrays
 from ._potential_intensity import (
     PotentialIntensityDiagnostics,
     PotentialIntensityOptions,
@@ -42,7 +43,6 @@ from .thermodynamics import (
     vapor_pressure,
 )
 from .thermodynamics import mixing_ratio as calc_mixing_ratio
-from .units import as_float_array, unwrap_pint_inputs
 
 # High-contrast scientific palette for buoyancy areas and candidate outflow branches:
 FIG_BLUE = "#257DE0"
@@ -1303,32 +1303,17 @@ def plot_sounding(
             "tcpyPI.plotting.plot_sounding requires 'matplotlib' to be installed."
         ) from exc
 
-    if (mixing_ratio is None) == (specific_humidity is None):
-        raise ValueError("Provide exactly one of 'mixing_ratio' or 'specific_humidity'.")
-
-    hum_raw = mixing_ratio if mixing_ratio is not None else specific_humidity
-    hum_name = "mixing_ratio" if mixing_ratio is not None else "specific_humidity"
-    named = [("sst", sst, "K"), ("msl", msl, "Pa"), ("p", p, "Pa"), ("t", t, "K")]
-    mags, _ = unwrap_pint_inputs([*named, (hum_name, hum_raw, "kg/kg")])
-    sst_f = float(as_float_array(mags[0]).item())
-    msl_f = float(as_float_array(mags[1]).item())
-    p_arr, t_arr, h_arr = (as_float_array(mag) for mag in mags[2:])
+    fields, _ = pi_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
+    sst_f, msl_f = float(fields.sst.item()), float(fields.msl.item())
+    p_arr, t_arr, h_arr = fields.p, fields.t, fields.humidity
     if p_arr.ndim != 1 or t_arr.shape != p_arr.shape or h_arr.shape != p_arr.shape:
         raise ValueError(
             "plot_sounding draws one column: 'p', 't' and the humidity must be 1D arrays of "
             f"equal length, got shapes {p_arr.shape}, {t_arr.shape} and {h_arr.shape}."
         )
-    r_arr = h_arr
-    if specific_humidity is not None:
-        with np.errstate(divide="ignore", invalid="ignore"):
-            in_range = (h_arr >= 0.0) & (h_arr < 1.0)
-            r_arr = np.where(in_range, h_arr / (1.0 - h_arr), np.inf)
-            r_arr = np.where(np.isnan(h_arr), np.nan, r_arr)
-    humidity = r_arr if mixing_ratio is not None else h_arr
-    sounding: dict[str, Any] = {"p": p_arr, "t": t_arr, hum_name: humidity}
-    solve = partial(
-        potential_intensity, sst=sst_f, msl=msl_f, **sounding, thermo=thermo, diagnostics=True
-    )
+    r_arr = as_mixing_ratio(h_arr, fields.humidity_kind)
+    sounding = fields._replace(sst=sst_f, msl=msl_f)
+    solve = partial(potential_intensity, **sounding.arguments(), thermo=thermo, diagnostics=True)
     res_main = solve(options=options)
     status = PotentialIntensityStatus(int(np.asarray(res_main.status).item()))
     multiple = _diagnostics(res_main).multiple_equilibria

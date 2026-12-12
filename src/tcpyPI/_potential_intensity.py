@@ -16,12 +16,11 @@ from ._batch import (
     solve_pi_batch_serial,
 )
 from ._column import KernelOptions
+from ._inputs import as_mixing_ratio, pi_arrays
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .diagnostics import _disequilibrium_si, _efficiency_si, _log_decomposition_si
 from .status import VALID_STATUS_MAX, PotentialIntensityStatus, summarize_status_counts
 from .units import (
-    as_float_array,
-    unwrap_pint_inputs,
     unwrap_pint_scalar_or_none,
     validate_si_plausibility,
 )
@@ -299,30 +298,10 @@ def _potential_intensity_impl(
     parallel: bool | Literal["auto"] = "auto",
     _units_verified: bool = False,
 ) -> PotentialIntensityResult:
-    if (mixing_ratio is None) == (specific_humidity is None):
-        raise ValueError("Provide exactly one of 'mixing_ratio' or 'specific_humidity'.")
+    fields, registry = pi_arrays(sst, msl, p, t, mixing_ratio, specific_humidity)
     if parallel not in (True, False, "auto"):
         raise ValueError(f"parallel must be True, False, or 'auto', got {parallel!r}.")
-
-    hum_raw = mixing_ratio if mixing_ratio is not None else specific_humidity
-    hum_name = "mixing_ratio" if mixing_ratio is not None else "specific_humidity"
-
-    mags, registry = unwrap_pint_inputs(
-        [
-            ("sst", sst, "K"),
-            ("msl", msl, "Pa"),
-            ("p", p, "Pa"),
-            ("t", t, "K"),
-            (hum_name, hum_raw, "kg/kg"),
-        ]
-    )
-    sst_m, msl_m, p_m, t_m, hum_m = mags
-
-    sst_arr = as_float_array(sst_m)
-    msl_arr = as_float_array(msl_m)
-    p_arr = as_float_array(p_m)
-    t_arr = as_float_array(t_m)
-    hum_arr = as_float_array(hum_m)
+    sst_arr, msl_arr, p_arr, t_arr, hum_arr, hum_name = fields
 
     if t_arr.ndim < 1 or hum_arr.ndim < 1 or p_arr.ndim < 1:
         raise ValueError("'p', 't', and humidity inputs must have at least 1 vertical dimension.")
@@ -353,15 +332,7 @@ def _potential_intensity_impl(
             caller="potential_intensity()",
         )
 
-    if specific_humidity is not None:
-        with np.errstate(divide="ignore", invalid="ignore"):
-            r_arr = np.where(
-                np.isnan(hum_arr),
-                np.nan,
-                np.where((hum_arr >= 0.0) & (hum_arr < 1.0), hum_arr / (1.0 - hum_arr), np.inf),
-            )
-    else:
-        r_arr = hum_arr
+    r_arr = as_mixing_ratio(hum_arr, hum_name)
 
     is_scalar = horiz_shape == ()
     n_cols = int(math.prod(horiz_shape)) if horiz_shape else 1

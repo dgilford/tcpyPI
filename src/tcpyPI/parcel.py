@@ -15,6 +15,7 @@ from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
+from ._inputs import as_mixing_ratio, humidity_input
 from ._numba import njit
 from .constants import EMANUEL_THERMO, ThermoConstants
 from .solvers import solve_saturated_temperature, solve_unsaturated_temperature
@@ -593,8 +594,7 @@ def lift_parcel(
     """
     if (r_parcel is None) == (q_parcel is None):
         raise ValueError("Provide exactly one of 'r_parcel' or 'q_parcel'.")
-    if (mixing_ratio is None) == (specific_humidity is None):
-        raise ValueError("Provide exactly one of 'mixing_ratio' or 'specific_humidity'.")
+    env_hum_name, env_hum_raw = humidity_input(mixing_ratio, specific_humidity)
     if subsurface_nans not in ("reject", "skip"):
         raise ValueError(f"subsurface_nans must be 'reject' or 'skip', got {subsurface_nans!r}.")
     if missing_upper_humidity not in ("reject", "zero"):
@@ -604,8 +604,6 @@ def lift_parcel(
 
     parcel_hum_raw = r_parcel if r_parcel is not None else q_parcel
     parcel_hum_name = "r_parcel" if r_parcel is not None else "q_parcel"
-    env_hum_raw = mixing_ratio if mixing_ratio is not None else specific_humidity
-    env_hum_name = "mixing_ratio" if mixing_ratio is not None else "specific_humidity"
 
     mags, registry = unwrap_pint_inputs(
         [
@@ -667,15 +665,7 @@ def lift_parcel(
         if ev_pub < pp_f and _has_unphysical_supersaturation(tp_f, rp_f, pp_f, ev_pub, thermo):
             rp_f = math.inf
 
-    if specific_humidity is not None:
-        with np.errstate(divide="ignore", invalid="ignore"):
-            r_arr = np.where(
-                np.isnan(eh_arr),
-                np.nan,
-                np.where((eh_arr >= 0.0) & (eh_arr < 1.0), eh_arr / (1.0 - eh_arr), np.inf),
-            )
-    else:
-        r_arr = eh_arr
+    r_arr = as_mixing_ratio(eh_arr, env_hum_name)
 
     # Auto-reverse ascending 1D pressure profiles when finite and strictly increasing.
     if p_arr.size >= 2 and not np.any(np.isnan(p_arr)):
